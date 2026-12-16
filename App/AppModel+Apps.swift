@@ -12,6 +12,7 @@ struct UninstallRun {
     var isOpen = false
     var quitting = false
     var problems: [String] = []
+    var moved = false
     var chosen: [Leftover] { footprint?.items.filter { picked.contains($0.id) } ?? [] }
     /// A folder and a folder inside it are counted once.
     var bytes: Int64 { let list = chosen; return app.bytes + list.filter { item in !list.contains { item.path.hasPrefix($0.path + "/") } }.reduce(0) { $0 + $1.bytes } }
@@ -64,15 +65,26 @@ extension AppModel {
     }
 
     func toggleLeftover(_ item: Leftover) {
-        withAnimation(Motion.number) { if uninstall?.picked.remove(item.id) == nil { uninstall?.picked.insert(item.id) } }
+        guard let state = uninstall else { return }
+        withAnimation(Motion.number) { state.picked.contains(item.id) ? unpick([item]) : pick([item]) }
     }
 
     func toggle(_ kind: Leftover.Kind) {
         guard let items = uninstall?.footprint?.items.filter({ $0.kind == kind }) else { return }
         let sure = Set(items.filter(\.certain).map(\.id))
         withAnimation(Motion.number) {
-            if sure.isSubset(of: uninstall!.picked) { uninstall?.picked.subtract(items.map(\.id)) } else { uninstall?.picked.formUnion(sure) }
+            sure.isSubset(of: uninstall!.picked) ? unpick(items) : pick(items.filter(\.certain))
         }
+    }
+
+    /// A folder always takes what is inside it along, and the ticks say so.
+    private func pick(_ list: [Leftover]) {
+        let inside = uninstall?.footprint?.items.filter { item in list.contains { item.path.hasPrefix($0.path + "/") } } ?? []
+        uninstall?.picked.formUnion((list + inside).map(\.id))
+    }
+    private func unpick(_ list: [Leftover]) {
+        let around = uninstall?.footprint?.items.filter { item in list.contains { $0.path.hasPrefix(item.path + "/") } } ?? []
+        uninstall?.picked.subtract((list + around).map(\.id))
     }
 
     /// Asks the app to quit, the same way its own Quit command does. Never forces it.
@@ -94,15 +106,24 @@ extension AppModel {
     }
 
     func startUninstall() {
-        guard let state = uninstall, state.stage == .choose || state.stage == .finder, state.app.protection == nil, !scanning else { return }
+        guard let state = uninstall, state.stage == .choose || state.stage == .finder, state.app.protection == nil, !scanning, !changing else { return }
         let app = state.app, home = home, picked = state.chosen, byHand = state.stage == .finder
         guard !Uninstaller.isRunning(app) else { withAnimation(Motion.move) { uninstall?.isOpen = true }; return }
+        guard beginChange() else { return }
         withAnimation(Motion.move) { uninstall?.stage = .working }
         Task {
+            defer { endChange() }
             let tool = Uninstaller(home: home)
             var moved: [Remover.Trashed] = []
             // The app goes first. If that fails, its settings and data are not touched.
-            if !(byHand && !FileManager.default.fileExists(atPath: app.path)) {
+            if byHand, !FileManager.default.fileExists(atPath: app.path) {
+                guard let found = await Self.background({ tool.findInTrash(app) }) else {
+                    withAnimation(Motion.move) { uninstall?.problems = ["\(app.name) left its folder, but it is not in your Trash, so Cleaner left its settings and data alone."]; uninstall?.stage = .done }
+                    loadApps()
+                    return
+                }
+                moved.append(found)
+            } else {
                 var result = await Self.background { Result { try tool.moveApp(app) } }
                 if case .failure(RemovalError.needsFinder) = result { result = await askMacOS(tool, app) }
                 switch result {
@@ -116,7 +137,7 @@ extension AppModel {
                 }
             }
             let rest = picked.isEmpty ? ([], []) : await Self.background {
-                tool.moveLeftovers(picked, of: app, among: Self.inventory(home)) { Uninstaller.isRunning(app) || NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == app.bundleID } }
+                tool.moveLeftovers(picked, of: app, among: Self.inventory(home), copies: NSWorkspace.shared.urlsForApplications(withBundleIdentifier: app.bundleID).map(\.path)) { Uninstaller.isRunning(app) || NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == app.bundleID } }
             }
             moved += rest.0
             record(moved)
@@ -127,7 +148,7 @@ extension AppModel {
                 dismiss()
                 let extra = rest.0.count
                 notify(extra == 0 ? "\(app.name) moved to the Trash." : "\(app.name) and \(extra) related \(extra == 1 ? "item" : "items") moved to the Trash.", undo: !moved.isEmpty)
-            } else { withAnimation(Motion.move) { uninstall?.problems = rest.1; uninstall?.stage = .done } }
+            } else { withAnimation(Motion.move) { uninstall?.problems = rest.1; uninstall?.moved = !moved.isEmpty; uninstall?.stage = .done } }
         }
     }
 

@@ -92,19 +92,31 @@ extension AppModel {
         }
     }
 
-    func mapSearch(_ text: String) -> [(path: [String], bytes: Int64)] {
+    /// A flat copy of the map's names, so a search never touches the live tree.
+    nonisolated struct Index: Sendable {
+        nonisolated struct Entry: Sendable { let name: String; let bytes: Int64; let parent: Int }
+        let version: Int, entries: [Entry]
+        func path(_ i: Int) -> [String] { var path: [String] = [], i = i; while i >= 0 { path.append(entries[i].name); i = entries[i].parent }; return path.reversed() }
+    }
+
+    func mapSearch(_ text: String) async -> [(path: [String], bytes: Int64)] {
         let text = text.trimmingCharacters(in: .whitespaces)
         guard text.count > 1, let tree else { return [] }
-        var found: [(path: [String], bytes: Int64)] = []
-        func look(_ node: DiskNode, _ path: [String]) {
-            for child in node.children {
-                let here = path + [child.name]
-                if child.name.range(of: text, options: [.caseInsensitive, .diacriticInsensitive]) != nil { found.append((here, child.bytes)) }
-                look(child, here)
+        if searchIndex?.version != treeVersion {
+            var entries: [Index.Entry] = [], queue = tree.children.map { ($0, -1) }, next = 0
+            while next < queue.count {
+                let (node, parent) = queue[next]
+                entries.append(.init(name: node.name, bytes: node.bytes, parent: parent))
+                for child in node.children { queue.append((child, next)) }
+                next += 1
             }
+            searchIndex = Index(version: treeVersion, entries: entries)
         }
-        look(tree, [])
-        return Array(found.sorted { $0.bytes > $1.bytes }.prefix(40))
+        let index = searchIndex!
+        return await Self.background {
+            index.entries.indices.filter { index.entries[$0].name.range(of: text, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+                .sorted { index.entries[$0].bytes > index.entries[$1].bytes }.prefix(40).map { (path: index.path($0), bytes: index.entries[$0].bytes) }
+        }
     }
 
     // MARK: Cleaning from the map
@@ -123,7 +135,8 @@ extension AppModel {
         return safe.merging(review) { safe, _ in safe }
     }
 
-    func mapDetail(_ path: [String]) -> MapDetail? {
+    /// `checked` also asks the disk whether the block may be moved, so leave it off while the pointer is only passing by.
+    func mapDetail(_ path: [String], checked: Bool = true) -> MapDetail? {
         guard !path.isEmpty else { return nil }
         let up = Array(path.dropLast()), parent = mapNode(up)
         let bytes: Int64, opens: Bool
@@ -146,7 +159,7 @@ extension AppModel {
             }
         }
         let trash = Result { () throws -> FileIdentity in
-            guard let file, clean.first?.path != file else { throw RemovalError.notAllowed }
+            guard checked, let file, clean.first?.path != file else { throw RemovalError.notAllowed }
             return try Remover(home: home).checkOwn(file)
         }
         if note == nil, case .failure(RemovalError.cloud) = trash { note = RemovalError.cloud.errorDescription }
@@ -155,9 +168,10 @@ extension AppModel {
     }
 
     func mapTrash(_ detail: MapDetail) {
-        guard !scanning, run == nil, let file = detail.file, case .success(let identity) = detail.trash else { return }
+        guard let file = detail.file, case .success(let identity) = detail.trash, beginChange() else { return }
         let remover = Remover(home: home), bytes = detail.bytes
         Task {
+            defer { endChange() }
             switch await Self.background({ Result { try remover.trashOwn(file, expecting: identity, bytes: bytes) } }) {
             case .success(let moved): mapSelection = nil; record([moved]); notify("\(moved.name) moved. Empty the Trash to free space.", undo: true)
             case .failure(let error): notify("\(detail.name) was not moved. \(error.localizedDescription).", undo: false)

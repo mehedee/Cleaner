@@ -66,6 +66,10 @@ public struct Uninstaller: Sendable {
         for (folder, ids) in Catalog.chromium { map[ids[0], default: []].append((.data, "Library/Application Support/" + folder)) }
         return map
     }()
+    /// JetBrains names its folders after the product and version.
+    static let jetBrains = ["com.jetbrains.phpstorm": "PhpStorm", "com.jetbrains.pycharm": "PyCharm", "com.jetbrains.pycharm.ce": "PyCharmCE", "com.jetbrains.webstorm": "WebStorm",
+        "com.jetbrains.intellij": "IntelliJIdea", "com.jetbrains.intellij.ce": "IdeaIC", "com.jetbrains.goland": "GoLand", "com.jetbrains.clion": "CLion", "com.jetbrains.rider": "Rider",
+        "com.jetbrains.rubymine": "RubyMine", "com.jetbrains.datagrip": "DataGrip", "com.jetbrains.rustrover": "RustRover"]
     /// Names shared by many apps from one maker, never matched by name.
     static let vendors: Set<String> = ["google", "microsoft", "adobe", "apple", "jetbrains", "mozilla", "bravesoftware", "openai", "caches", "logs", "app store", "music", "xcode"]
 
@@ -90,10 +94,7 @@ public struct Uninstaller: Sendable {
             found[i].copies = app.bundleID.isEmpty ? [] : Set(same + extra).sorted()
             found[i].cask = casks[app.path]
             guard found[i].protection == nil else { continue }
-            found[i].services = services.filter { service in
-                service.programs.contains { $0.hasPrefix(app.path + "/") } || service.label == app.bundleID || service.label.hasPrefix(app.bundleID + ".")
-            }.map(\.label) + privileged(app) + list(app.path + "/Contents/Library/SystemExtensions").filter { $0.hasSuffix(".systemextension") }
-            found[i].services = Array(Set(found[i].services)).sorted()
+            found[i].services = background(of: app, services)
             if !found[i].services.isEmpty || app.bundleID == "com.docker.docker" { found[i].protection = .services }
         }
         return found.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -117,6 +118,13 @@ public struct Uninstaller: Sendable {
         else if id == "com.mehedee.cleaner" { app.protection = .cleaner }
         else if !Self.isIdentifier(id) { app.protection = .unreadable }
         return app
+    }
+
+    /// Parts the app installed outside itself that keep running without it.
+    private func background(of app: AppRecord, _ services: [Service]) -> [String] {
+        Array(Set(services.filter { service in
+            service.programs.contains { $0.hasPrefix(app.path + "/") } || service.label == app.bundleID || service.label.hasPrefix(app.bundleID + ".")
+        }.map(\.label) + privileged(app) + list(app.path + "/Contents/Library/SystemExtensions").filter { $0.hasSuffix(".systemextension") })).sorted()
     }
 
     private struct Service { let label: String; let programs: [String] }
@@ -188,10 +196,10 @@ public struct Uninstaller: Sendable {
             add(kind, path)
             if kind == .data, Catalog.chromium[(path as NSString).lastPathComponent] != nil { match(.caches, path, Catalog.chromiumCaches) }
         }
-        if app.bundleID.hasPrefix("com.jetbrains.") {
+        if let product = Self.jetBrains[app.bundleID.lowercased()] {
             for (kind, folder) in [(Leftover.Kind.data, "Library/Application Support/JetBrains"), (.caches, "Library/Caches/JetBrains"), (.caches, "Library/Logs/JetBrains")] {
-                for entry in list(home + "/" + folder) where entry.hasPrefix(app.name) && entry.dropFirst(app.name.count).first?.isNumber == true
-                    && entry.dropFirst(app.name.count).allSatisfy({ $0.isNumber || $0 == "." }) { add(kind, folder + "/" + entry) }
+                for entry in list(home + "/" + folder) where entry.hasPrefix(product) && entry.dropFirst(product.count).first?.isNumber == true
+                    && entry.dropFirst(product.count).allSatisfy({ $0.isNumber || $0 == "." }) { add(kind, folder + "/" + entry) }
             }
         }
         // A matching name is only a hint.
@@ -201,6 +209,9 @@ public struct Uninstaller: Sendable {
             match(kind, folder, names.filter { !known.contains(folder + "/" + $0) }, certain: false)
         }
         let groups = list(home + "/Library/Group Containers").filter { entry in ids.contains { entry == "group." + $0 || entry.hasPrefix("group." + $0 + ".") || entry.hasSuffix("." + $0) } }
+        if !["LaunchAgents", "LaunchDaemons", "LoginItems"].allSatisfy({ list(app.path + "/Contents/Library/" + $0).isEmpty }) {
+            result.notes.append("It has built-in background parts. They go with the app, and a restart clears anything still running.")
+        }
         if !groups.isEmpty { result.notes.append("Storage shared between apps stays: \(groups.joined(separator: ", ")).") }
         if measure { for i in result.items.indices { result.items[i].bytes = DiskScanner.measure(result.items[i].path) } }
         return result
@@ -230,6 +241,8 @@ public struct Uninstaller: Sendable {
         guard lstat(app.path, &info) == 0 else { throw RemovalError.missing }
         guard info.st_mode & S_IFMT == S_IFDIR, FileIdentity(inode: UInt64(info.st_ino), device: info.st_dev) == app.identity,
               Self.info(app.path)["CFBundleIdentifier"] as? String == app.bundleID else { throw RemovalError.changed }
+        // It may have installed a background service since the list was made.
+        guard background(of: app, services()).isEmpty else { throw RemovalError.tool("It now has background services. Use its own uninstaller") }
         return info
     }
 
@@ -252,12 +265,20 @@ public struct Uninstaller: Sendable {
         return Remover.Trashed(path: app.path, trashPath: path, bytes: app.bytes, inode: app.identity.inode, device: app.identity.device)
     }
 
+    /// Finds the app in the Trash after someone moved it there in Finder. Only the very same app counts.
+    public func findInTrash(_ app: AppRecord) -> Remover.Trashed? {
+        let trash = home + "/.Trash/", own = (app.path as NSString).lastPathComponent
+        return ([own] + list(trash)).lazy.map { trash + $0 }.first { FileIdentity(of: $0) == app.identity }
+            .flatMap { try? confirm(app, movedTo: $0) }
+    }
+
     /// Moves what the user picked, but only once the app is gone and only if a fresh look still links it to the app.
-    /// `others` must be a fresh inventory, so a copy installed meanwhile keeps its data.
-    public func moveLeftovers(_ picked: [Leftover], of app: AppRecord, among others: [AppRecord], isRunning: () -> Bool = { false }) -> (moved: [Remover.Trashed], problems: [String]) {
+    /// `others` must be a fresh inventory, and `copies` ask macOS again, so a copy that turned up meanwhile keeps its data.
+    public func moveLeftovers(_ picked: [Leftover], of app: AppRecord, among others: [AppRecord], copies: [String] = [], isRunning: () -> Bool = { false }) -> (moved: [Remover.Trashed], problems: [String]) {
         var moved: [Remover.Trashed] = [], problems: [String] = [], info = stat()
         guard lstat(app.path, &info) != 0, errno == ENOENT else { return ([], ["\(app.name) is still installed"]) }
-        guard !others.contains(where: { $0.bundleID == app.bundleID }) else { return ([], ["Another copy of \(app.name) uses these files"]) }
+        let trash = home + "/.Trash/"
+        guard !others.contains(where: { $0.bundleID == app.bundleID }), !copies.contains(where: { $0 != app.path && !$0.hasPrefix(trash) && Self.isFolder($0) }) else { return ([], ["Another copy of \(app.name) uses these files"]) }
         let now = Dictionary(footprint(of: app, among: others, measure: false).items.map { ($0.path, $0.identity) }, uniquingKeysWith: { a, _ in a })
         let remover = Remover(home: home)
         for item in picked {

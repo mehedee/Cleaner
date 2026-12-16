@@ -51,6 +51,12 @@ struct TrashMove {
     let trashed: [Remover.Trashed]; let files: [LargeFile]; let items: [CleanItem]
     /// The map's detail for each moved path, for when the Trash itself is not on the map.
     var nodes: [String: DiskNode] = [:]
+
+    /// Forgets something that was permanently removed from the Trash.
+    func without(_ trashPath: String) -> TrashMove? {
+        let rest = trashed.filter { $0.trashPath != trashPath }
+        return rest.isEmpty ? nil : TrashMove(trashed: rest, files: files, items: items, nodes: nodes)
+    }
 }
 
 struct Toast: Equatable { let id = UUID(); let text: String; let undo: Bool }
@@ -98,6 +104,7 @@ final class StopFlag: Sendable {
     var mapForward: [[String]] = []
     var mapLoading = false
     @ObservationIgnored var smallItems: [[String]: DiskNode] = [:]
+    @ObservationIgnored var searchIndex: Index?
 
     // Apps
     var apps: [AppRecord] = []
@@ -112,6 +119,12 @@ final class StopFlag: Sendable {
     /// Everything moved to the Trash since the app opened, newest last, so each move can be undone.
     private(set) var moves: [TrashMove] = []
     @ObservationIgnored let temp: String?
+    /// True while files are being moved or put back. Only one such change runs at a time, and never during a scan.
+    private(set) var changing = false
+    func beginChange() -> Bool { guard !changing, !scanning, run == nil else { return false }; changing = true; return true }
+    func endChange() { changing = false }
+    /// Folders the last scan left out, so their contents were never counted.
+    @ObservationIgnored private var notScanned: Set<String> = []
     @ObservationIgnored private var started = false
 
     nonisolated static let projectFolders: Set<String> = ["Projects", "Developer", "Code", "code", "Sites", "src", "dev", "Dev", "repos", "Repos", "workspace", "Workspace", "www", "git", "GitHub", "Herd"]
@@ -258,7 +271,9 @@ final class StopFlag: Sendable {
     }
 
     func startScan() {
-        guard run == nil else { return }
+        guard run == nil, !changing else { return }
+        if sheet == .confirm || sheet == .uninstall { dismiss() }
+        confirmList = []
         scanner?.cancel()
         scanID += 1
         let id = scanID, home = home, access = fullAccess, catalog = Catalog(home: home, fullAccess: access, temp: temp)
@@ -306,6 +321,7 @@ final class StopFlag: Sendable {
             guard id == scanID, !result.cancelled else { return }
             let modules = await Self.background { catalog.unusedModules(result.nodeModules) }
             guard id == scanID else { return }
+            notScanned = catalog.protectedFolders
             finish(result, modules: modules)
         }
     }
@@ -385,7 +401,7 @@ final class StopFlag: Sendable {
     func clean(_ picked: [CleanItem]) {
         refreshBusy()
         let list = picked.filter { !isBusy($0) && $0.category.safety != .locked }
-        guard !list.isEmpty, run == nil, !scanning else { return }
+        guard !list.isEmpty, run == nil, !scanning, !changing else { return }
         let order = CategoryID.allCases.filter { c in list.contains { $0.category == c } }
         let flag = StopFlag(), remover = Remover(home: home, temp: temp)
         self.flag = flag
@@ -438,10 +454,11 @@ final class StopFlag: Sendable {
                     if let i = items.firstIndex(where: { $0.id == item.id }) { items[i].bytes = max(0, items[i].bytes - outcome.bytes) }
                     if !flag.isSet { run?.problems.append("\(item.name): some files could not be removed") }
                 }
-                take(outcome.bytes, from: item.path)
+                take(outcome.bytes, from: item.path, gone: outcome.complete)
             case .failure(RemovalError.missing):
                 run?.groups[g].left -= item.bytes
                 items.removeAll { $0.id == item.id }
+                take(0, from: item.path, gone: true)
             case .failure(let error):
                 run?.problems.append("\(item.name): \(error.localizedDescription)")
             }
@@ -450,10 +467,13 @@ final class StopFlag: Sendable {
     }
 
     /// Keeps the bar and the map in step without rescanning the disk.
-    private func take(_ bytes: Int64, from path: String) {
+    private func take(_ bytes: Int64, from path: String, gone: Bool) {
         let index = segment(of: path)
         raw[index] = max(0, raw[index] - bytes)
-        if let place = mapComponents(path) { tree?.subtract(bytes, at: place[...]); treeChanged() }
+        if gone { moves = moves.compactMap { $0.without(path) } }
+        guard let place = mapComponents(path) else { return }
+        if !gone || tree?.remove(at: place[...]) == nil { tree?.subtract(bytes, at: place[...]) }
+        treeChanged()
     }
 
     /// The scan replaced or changed the tree. The map stays in the nearest folder that still exists.
@@ -469,8 +489,9 @@ final class StopFlag: Sendable {
 
     func trashSelectedFiles() {
         let list = files.filter { fileSelection.contains($0.id) }, remover = Remover(home: home)
-        guard !list.isEmpty else { return }
+        guard !list.isEmpty, beginChange() else { return }
         Task {
+            defer { endChange() }
             let results = await Self.background { list.map { file in Result { try remover.moveToTrash(file) } } }
             let moved = results.compactMap { try? $0.get() }, failed = results.count - moved.count
             fileSelection = []
@@ -503,16 +524,19 @@ final class StopFlag: Sendable {
         raw[segment(of: to)] += bytes
         guard let tree else { return nil }
         let start = mapComponents(from), found = start.flatMap { tree.remove(at: $0[...]) }
-        if found == nil, let start { tree.subtract(bytes, at: start[...]) }
+        let counted = !notScanned.contains { from == $0 || from.hasPrefix($0 + "/") }
+        if found == nil, counted, let start { tree.subtract(bytes, at: start[...]) }
         let node = found ?? saved ?? DiskNode(name: (from as NSString).lastPathComponent, isDirectory: false, bytes: bytes)
         if let end = mapComponents(to), end.count > 1 { tree.insert(node.renamed(end.last!), at: end.dropLast()) }
         return node
     }
 
     func undoTrash() {
-        guard run == nil, !scanning, let last = moves.popLast() else { return }
+        guard !moves.isEmpty, beginChange() else { return }
+        let last = moves.removeLast()
         let remover = Remover(home: home)
         Task {
+            defer { endChange() }
             let results = await Self.background { last.trashed.map { t in (t, (try? remover.restore(t)) != nil) } }
             let back = results.filter(\.1).map(\.0), stuck = results.filter { !$0.1 }.map(\.0)
             func returned(_ path: String) -> Bool { back.contains { path == $0.path || path.hasPrefix($0.path + "/") } }

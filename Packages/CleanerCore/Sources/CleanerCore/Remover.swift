@@ -43,7 +43,7 @@ public struct Remover: Sendable {
             guard temp.hasPrefix("/"), temp.count > 1, item.category == .temporary, item.removal == .delete, !name.contains("/") else { throw RemovalError.notAllowed }
             var s = stat()
             guard lstat(item.path, &s) == 0 else { throw RemovalError.missing }
-            guard Catalog.isAbandoned(temp, name), !OpenFiles.names(in: temp).contains(name) else { throw RemovalError.inUse }
+            guard Catalog.isAbandoned(temp, name), !(OpenFiles.names(in: temp)?.contains(name) ?? true) else { throw RemovalError.inUse }
             return
         }
         let prefix = home + "/"
@@ -109,7 +109,12 @@ public struct Remover: Sendable {
         var info = stat()
         let name = String(parts.last!)
         guard fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw RemovalError.missing }
-        var run = Run(device: info.st_dev, stop: stop)
+        // A disk attached at this very spot is not part of the cache.
+        var above = stat()
+        guard fstat(parent, &above) == 0, info.st_dev == above.st_dev else { throw RemovalError.otherVolume }
+        // Caches get rebuilt in place all the time. Anything that needs a decision must still be what was shown.
+        if item.category.safety != .safe, let shown = item.identity, shown != FileIdentity(info) { throw RemovalError.changed }
+        var run = Run(device: above.st_dev, stop: stop)
         run.erase(parent, name, info)
         if let error = run.firstError, run.bytes == 0 { throw error }
         return Outcome(bytes: run.bytes, complete: run.firstError == nil && !stop())
@@ -237,7 +242,9 @@ public struct Remover: Sendable {
     }
 
     /// Throws when the map must not offer "Move to Trash" for this path. Returns the item's identity otherwise.
-    @discardableResult public func checkOwn(_ path: String) throws -> FileIdentity {
+    @discardableResult public func checkOwn(_ path: String) throws -> FileIdentity { FileIdentity(try examineOwn(path)) }
+
+    private func examineOwn(_ path: String) throws -> stat {
         let parts = try personalParts(path)
         if parts.count == 1, Self.mainLowercased.contains(parts[0].lowercased()) { throw RemovalError.notAllowed }
         // Apps have their own page, and a project's dependencies only make sense as a whole.
@@ -252,20 +259,23 @@ public struct Remover: Sendable {
             if values?.isHidden == true || (folder != path && values?.isPackage == true) { throw RemovalError.notAllowed }
             if values?.isUbiquitousItem == true { throw RemovalError.cloud }
         }
-        if info.st_mode & S_IFMT == S_IFDIR, Self.containsMount(path) { throw RemovalError.otherVolume }
-        return FileIdentity(inode: UInt64(info.st_ino), device: info.st_dev)
+        var base = stat()
+        guard lstat(home, &base) == 0, info.st_dev == base.st_dev, info.st_mode & S_IFMT != S_IFDIR || !Self.containsMount(path) else { throw RemovalError.otherVolume }
+        return info
     }
 
     /// Moves one of the user's own files or folders to the Trash.
     public func trashOwn(_ path: String, expecting identity: FileIdentity, bytes: Int64) throws -> Trashed {
-        guard try checkOwn(path) == identity else { throw RemovalError.changed }
-        return try Self.trash(path, identify(personalParts(path)), bytes: bytes)
+        let info = try examineOwn(path)
+        guard FileIdentity(info) == identity else { throw RemovalError.changed }
+        return try Self.trash(path, info, bytes: bytes)
     }
 
     private static func containsMount(_ path: String) -> Bool {
         var list: UnsafeMutablePointer<statfs>?
-        let count = getmntinfo(&list, MNT_NOWAIT)
-        guard let list, count > 0 else { return false }
+        let count = getmntinfo_r_np(&list, MNT_NOWAIT)
+        guard let list, count > 0 else { return true }
+        defer { free(list) }
         return (0..<Int(count)).contains { i in
             withUnsafePointer(to: &list[i].f_mntonname) { $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) } }.hasPrefix(path + "/")
         }
@@ -303,4 +313,9 @@ public struct Remover: Sendable {
     }
 }
 
-public struct FileIdentity: Hashable, Sendable { public let inode: UInt64; public let device: Int32 }
+public struct FileIdentity: Hashable, Sendable {
+    public let inode: UInt64, device: Int32
+    init(inode: UInt64, device: Int32) { self.inode = inode; self.device = device }
+    init(_ info: stat) { inode = UInt64(info.st_ino); device = info.st_dev }
+    init?(of path: String) { var info = stat(); guard lstat(path, &info) == 0 else { return nil }; self.init(info) }
+}

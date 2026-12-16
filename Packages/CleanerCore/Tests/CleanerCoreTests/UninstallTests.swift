@@ -249,3 +249,52 @@ extension Sandbox {
         #expect(rest.first { $0.name == "small" }?.child("deep")?.child("b") != nil)
     }
 }
+
+/// Cases found in the independent review of 1.1.
+@Suite struct ReviewTests {
+    @Test func locksDeepInsideCount() throws {
+        let box = try Sandbox(), later = Date.now.addingTimeInterval(3 * 86_400)
+        try box.file("session/database.lock"); try box.file("blocks/blocks.js"); try box.file("closed/a"); chmod(box.home + "/closed/a", 0)
+        try box.file("twin/a"); #expect(link(box.home + "/twin/a", box.home + "/elsewhere") == 0)
+        #expect(Catalog.isAbandoned(box.home, "blocks", now: later))
+        for name in ["session", "closed", "twin"] { #expect(!Catalog.isAbandoned(box.home, name, now: later), "\(name)") }
+    }
+
+    @Test func aReplacementIsNotDeleted() throws {
+        let box = try Sandbox()
+        try box.file(".Trash/old"); try box.file("Library/Caches/com.example/a")
+        let trash = box.item(.trash, ".Trash/old"), cache = box.item(.appCaches, "Library/Caches/com.example")
+        try FileManager.default.moveItem(atPath: box.home + "/.Trash/old", toPath: box.home + "/kept"); try box.file(".Trash/old")
+        #expect(throws: RemovalError.changed) { try Remover(home: box.home).remove(trash) }
+        #expect(box.exists(".Trash/old"))
+        // A cache its app rebuilt in the meantime is still a cache.
+        try FileManager.default.moveItem(atPath: box.home + "/Library/Caches/com.example", toPath: box.home + "/kept2"); try box.file("Library/Caches/com.example/b")
+        _ = try Remover(home: box.home).remove(cache)
+        #expect(!box.exists("Library/Caches/com.example"))
+    }
+
+    @Test func aRenamedJetBrainsAppKeepsToItsOwnFolders() throws {
+        let box = try Sandbox()
+        try box.app("Applications/PyCharm.app", id: "com.jetbrains.PhpStorm")
+        try box.file("Library/Caches/JetBrains/PyCharm2026.1/a"); try box.file("Library/Caches/JetBrains/PhpStorm2026.1/a")
+        let apps = box.uninstaller.apps()
+        #expect(box.uninstaller.footprint(of: apps[0], among: apps).items.map { ($0.path as NSString).lastPathComponent } == ["PhpStorm2026.1"])
+    }
+
+    @Test func lateChangesStopAnUninstall() throws {
+        let box = try Sandbox()
+        try box.app("Applications/Tool.app", id: "com.acme.tool"); try box.file("Library/Preferences/com.acme.tool.plist")
+        let apps = box.uninstaller.apps(), items = box.uninstaller.footprint(of: apps[0], among: apps).items
+        try box.plist("SystemLibrary/LaunchDaemons/com.acme.tool.helper.plist", ["Label": "com.acme.tool.helper"])
+        #expect(throws: RemovalError.self) { try box.uninstaller.moveApp(apps[0]) }
+        #expect(box.exists("Applications/Tool.app"))
+        // Moved to a backup folder, not the Trash: nothing is found, and the copy keeps its settings.
+        try FileManager.default.moveItem(atPath: apps[0].path, toPath: box.home + "/Backup.app")
+        #expect(box.uninstaller.findInTrash(apps[0]) == nil)
+        let result = box.uninstaller.moveLeftovers(items, of: apps[0], among: [], copies: [box.home + "/Backup.app"])
+        #expect(result.moved.isEmpty && box.exists("Library/Preferences/com.acme.tool.plist"))
+        try FileManager.default.createDirectory(atPath: box.home + "/.Trash", withIntermediateDirectories: true)
+        try FileManager.default.moveItem(atPath: box.home + "/Backup.app", toPath: box.home + "/.Trash/Tool 2.app")
+        #expect(box.uninstaller.findInTrash(apps[0])?.trashPath == box.home + "/.Trash/Tool 2.app")
+    }
+}

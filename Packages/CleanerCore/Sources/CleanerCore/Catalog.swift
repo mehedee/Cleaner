@@ -62,8 +62,11 @@ public struct CleanItem: Identifiable, Hashable, Sendable {
     /// Bundle identifiers of apps that use this data.
     public let owners: [String]
     public var id: String { path }
+    /// What was at `path` when it was found, so something that took its place later is never removed instead.
+    let identity: FileIdentity?
 
     public init(category: CategoryID, name: String, path: String, bytes: Int64 = 0, removal: Removal = .delete, owners: [String] = []) {
+        identity = FileIdentity(of: path)
         self.category = category; self.name = name; self.path = path; self.bytes = bytes; self.removal = removal; self.owners = owners
     }
 }
@@ -173,8 +176,8 @@ public struct Catalog: Sendable {
             items.append(CleanItem(category: .temporary, name: name, path: home + "/" + path))
         }
         if let temp {
-            let open = OpenFiles.names(in: temp)
-            for entry in ((try? FileManager.default.contentsOfDirectory(atPath: temp)) ?? []).sorted() where !open.contains(entry) && Self.isAbandoned(temp, entry) {
+            let open = OpenFiles.names(in: temp), entries = open == nil ? [] : (try? FileManager.default.contentsOfDirectory(atPath: temp)) ?? []
+            for entry in entries.sorted() where open?.contains(entry) == false && Self.isAbandoned(temp, entry) {
                 items.append(CleanItem(category: .temporary, name: entry, path: temp + "/" + entry))
             }
         }
@@ -216,25 +219,31 @@ public struct Catalog: Sendable {
     static func isAbandoned(_ temp: String, _ entry: String, now: Date = .now) -> Bool {
         let lower = entry.lowercased()
         guard !entry.isEmpty, entry != ".", entry != "..", !entry.contains("/"), !lower.hasPrefix("com.apple."), !lower.hasPrefix(".com.apple."),
-              lower != "temporaryitems", !lower.contains("lock"), entry != ".LINKS" else { return false }
+              lower != "temporaryitems", entry != ".LINKS" else { return false }
         let cutoff = Int(now.timeIntervalSince1970) - 86_400
         var paths: [UnsafeMutablePointer<CChar>?] = [strdup(temp + "/" + entry), nil]
         defer { free(paths[0]) }
         guard let walk = fts_open(&paths, FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, nil) else { return false }
         defer { fts_close(walk) }
+        errno = 0
         while let node = fts_read(walk) {
+            defer { errno = 0 }
             switch Int32(node.pointee.fts_info) {
             case FTS_DP: continue
             case FTS_DNR, FTS_ERR, FTS_NS, FTS_DC: return false
             case FTS_D, FTS_F, FTS_SL, FTS_SLNONE: break
             default: return false
             }
-            guard let s = node.pointee.fts_statp?.pointee else { return false }
+            guard let s = node.pointee.fts_statp?.pointee, s.st_uid == getuid() else { return false }
+            let file = Int32(node.pointee.fts_info) == FTS_F, name = (String(cString: node.pointee.fts_path) as NSString).lastPathComponent.lowercased()
+            if name.hasSuffix("lock") || name.hasSuffix(".lck") || name.hasSuffix(".pid") { return false }
+            // A second name elsewhere means something else may be using the same file.
+            if file, s.st_nlink > 1 || access(node.pointee.fts_accpath, R_OK) != 0 { return false }
             // Listing a folder updates its read time, so only files count for that.
-            let read = Int32(node.pointee.fts_info) == FTS_F ? s.st_atimespec.tv_sec : 0
+            let read = file ? s.st_atimespec.tv_sec : 0
             if max(s.st_mtimespec.tv_sec, s.st_ctimespec.tv_sec, read) > cutoff { return false }
         }
-        return true
+        return errno == 0
     }
 
     static let appleNames: Set<String> = [

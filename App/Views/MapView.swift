@@ -65,7 +65,9 @@ struct MapView: View {
                 .overlay(alignment: .topTrailing) { if !results.isEmpty { found.offset(y: 38) } }
                 .task(id: query) {
                     try? await Task.sleep(for: .milliseconds(160))
-                    if !Task.isCancelled { results = model.mapSearch(query) }
+                    if Task.isCancelled { return }
+                    let found = await model.mapSearch(query)
+                    if !Task.isCancelled { results = found }
                 }
         }
         .padding(.horizontal, 20).frame(height: 68)
@@ -108,7 +110,7 @@ struct MapView: View {
     // MARK: Details
 
     @ViewBuilder private var details: some View {
-        let picked = model.mapSelection.flatMap(model.mapDetail), detail = picked ?? hover.flatMap(model.mapDetail)
+        let picked = model.mapSelection.flatMap { model.mapDetail($0) }, detail = picked ?? hover.flatMap { model.mapDetail($0, checked: false) }
         HStack(spacing: 10) {
             if let detail {
                 VStack(alignment: .leading, spacing: 2) {
@@ -127,7 +129,7 @@ struct MapView: View {
                         Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file)]) } label: { Image(systemName: "folder") }.buttonStyle(PillButton()).help("Show in Finder").accessibilityLabel("Show in Finder")
                     }
                     if detail.opens { Button("Open") { model.mapGo(detail.path) }.buttonStyle(PillButton()) }
-                    if case .success = detail.trash { Button("Move to Trash") { model.mapTrash(detail) }.buttonStyle(PillButton()).disabled(model.scanning) }
+                    if case .success = detail.trash { Button("Move to Trash") { model.mapTrash(detail) }.buttonStyle(PillButton()).disabled(model.scanning || model.changing) }
                     if !detail.clean.isEmpty { Button("Clean…") { model.review(detail.clean) }.buttonStyle(PillButton(primary: true)).disabled(model.scanning) }
                 }
             } else {

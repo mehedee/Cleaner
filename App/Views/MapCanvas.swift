@@ -43,6 +43,11 @@ enum Treemap {
     }
 }
 
+private extension CGRect {
+    /// `insetBy` turns a rectangle that is too small into an infinite one. This leaves it tiny instead.
+    func shrunk(_ by: CGFloat) -> CGRect { insetBy(dx: min(by, width / 3), dy: min(by, height / 3)) }
+}
+
 /// One folder's worth of blocks. Built only when the canvas needs it.
 struct MapLevel {
     let path: [String], version: Int, items: Int, busy: Int
@@ -109,7 +114,8 @@ struct MapCanvas: NSViewRepresentable {
             if old == nil || !next.matches(old!) {
                 if let old, old.path != next.path, !bounds.isEmpty { zoom(from: old.path, to: next.path) } else { rebuild() }
             }
-            if selection != picked || old?.path != next.path { selection = picked; place(ring, on: picked) }
+            selection = picked
+            place(ring, on: picked)
         }
 
         override func layout() {
@@ -180,14 +186,14 @@ struct MapCanvas: NSViewRepresentable {
 
         // MARK: Drawing
 
-        private func frame(_ tile: Tile) -> CGRect { CGRect(x: tile.rect.minX * bounds.width, y: tile.rect.minY * bounds.height, width: tile.rect.width * bounds.width, height: tile.rect.height * bounds.height).insetBy(dx: 2, dy: 2) }
+        private func frame(_ tile: Tile) -> CGRect { CGRect(x: tile.rect.minX * bounds.width, y: tile.rect.minY * bounds.height, width: tile.rect.width * bounds.width, height: tile.rect.height * bounds.height).shrunk(2) }
 
         /// Where the second level goes: below the title.
         private func inside(_ frame: CGRect) -> CGRect? {
             let area = CGRect(x: frame.minX + 6, y: frame.minY + 48, width: frame.width - 12, height: frame.height - 54)
             return area.width > 90 && area.height > 44 ? area : nil
         }
-        private func frame(_ inner: Tile, in area: CGRect) -> CGRect { CGRect(x: area.minX + inner.rect.minX * area.width, y: area.minY + inner.rect.minY * area.height, width: inner.rect.width * area.width, height: inner.rect.height * area.height).insetBy(dx: 1.5, dy: 1.5) }
+        private func frame(_ inner: Tile, in area: CGRect) -> CGRect { CGRect(x: area.minX + inner.rect.minX * area.width, y: area.minY + inner.rect.minY * area.height, width: inner.rect.width * area.width, height: inner.rect.height * area.height).shrunk(1.5) }
 
         private func draw() -> CALayer {
             let holder = CALayer(), dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua, scale = window?.backingScaleFactor ?? 2

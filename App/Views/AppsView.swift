@@ -103,7 +103,7 @@ struct UninstallSheet: View {
 
     private var title: String {
         if app.protection != nil { return app.name }
-        switch state.stage { case .finder: return "macOS needs your password"; case .done: return "Some items stayed"; default: return "Uninstall \(app.name)" }
+        switch state.stage { case .finder: return "macOS needs your password"; case .done: return state.moved ? "Some items stayed" : "Nothing was moved"; default: return "Uninstall \(app.name)" }
     }
     private var subtitle: String {
         switch app.protection {
@@ -115,7 +115,7 @@ struct UninstallSheet: View {
         }
         switch state.stage {
         case .finder: return "Cleaner was not allowed to move \(app.name). Nothing has changed."
-        case .done: return "Everything else is done."
+        case .done: return state.moved ? "Everything else is in the Trash." : "\(app.name) and its files are where they were."
         default: return "Everything goes to the Trash, so you can undo it."
         }
     }
@@ -125,7 +125,7 @@ struct UninstallSheet: View {
     @ViewBuilder private var choices: some View {
         VStack(spacing: 8) {
             mode(true, "Keep my settings and data", "Pick up where you left off if you install it again.")
-            mode(false, "Remove everything", "Also settings, sign-ins and files the app keeps in your Library.")
+            mode(false, "Remove everything", "Also its settings, sign-ins and files in your Library.")
         }
         VStack(spacing: 0) {
             HStack(spacing: 12) {
@@ -138,7 +138,7 @@ struct UninstallSheet: View {
                 ScrollView {
                     VStack(spacing: 0) { ForEach(Leftover.Kind.allCases, id: \.self) { kind in group(kind, found.items.filter { $0.kind == kind }) } }
                 }
-                .frame(height: min(230, height(found))).scrollBounceBehavior(.basedOnSize)
+                .frame(height: min(state.isOpen || app.cask != nil || !found.notes.isEmpty ? 160 : 230, height(found))).scrollBounceBehavior(.basedOnSize)
             } else { HStack(spacing: 10) { ProgressView().controlSize(.small); Text("Looking for its files…").foregroundStyle(.secondary); Spacer() }.frame(height: 40) }
         }
         .padding(.horizontal, 14).padding(.vertical, 4).background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -238,7 +238,7 @@ struct UninstallSheet: View {
 
     @ViewBuilder private var finder: some View {
         VStack(alignment: .leading, spacing: 9) {
-            ForEach(Array(["Choose Show in Finder below.", "Drag \(app.name) to the Trash and enter your password.", state.chosen.isEmpty ? "That's all." : "Come back here. Cleaner then moves the \(state.chosen.count) other items you picked."].enumerated()), id: \.offset) { i, text in
+            ForEach(Array(["Choose Show in Finder below.", "Drag \(app.name) to the Trash. Enter your password if asked.", state.chosen.isEmpty ? "That's all." : "Come back here. Cleaner then moves the \(state.chosen.count) other items you picked."].enumerated()), id: \.offset) { i, text in
                 HStack(spacing: 10) { Text("\(i + 1)").font(.system(size: 12, weight: .bold)).frame(width: 22, height: 22).background(.primary.opacity(0.12), in: Circle()); Text(text).fixedSize(horizontal: false, vertical: true) }
             }
         }
@@ -250,7 +250,9 @@ struct UninstallSheet: View {
     @ViewBuilder private var problems: some View {
         ScrollView { VStack(alignment: .leading, spacing: 8) { ForEach(state.problems, id: \.self) { Text($0).font(.system(size: 13)).foregroundStyle(.secondary).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) } } }
             .frame(height: min(180, CGFloat(state.problems.count) * 40))
-        HStack(spacing: 8) { Spacer(); Button("Done") { model.dismiss() }.buttonStyle(PillButton(primary: true)).keyboardShortcut(.defaultAction) }
+        HStack(spacing: 8) { Spacer()
+            if state.moved { Button("Undo") { model.dismiss(); model.undoTrash() }.buttonStyle(PillButton()) }
+            Button("Done") { model.dismiss() }.buttonStyle(PillButton(primary: true)).keyboardShortcut(.defaultAction) }
     }
 
     private var finderButton: some View { Button("Show in Finder") { reveal() }.buttonStyle(PillButton()) }

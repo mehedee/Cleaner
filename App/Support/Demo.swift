@@ -79,7 +79,7 @@ enum Demo {
             model.mapStep(back: true); await wait(0.1); model.mapStep(back: false); await wait(0.1) // interrupts a zoom
             await measure("zoom out", 0.6) { model.mapGo(["Home"]) }
             let cache = ["Home", "Library", "Caches", "com.example.chat"], before = model.mapNode(["Home"])!.bytes
-            model.mapSearch("example").first.map { model.mapGo(Array($0.path.dropLast()), select: $0.path) }
+            await model.mapSearch("example").first.map { model.mapGo(Array($0.path.dropLast()), select: $0.path) }
             await wait(0.6); log.append("search selected \(model.mapSelection?.last ?? "nothing")"); await shot("map-selected")
             if let detail = model.mapDetail(cache) {
                 model.review(detail.clean); await wait(0.6); await shot("map-clean")
