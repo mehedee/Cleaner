@@ -38,6 +38,7 @@ enum OpenFiles {
     private static func inspect(_ pid: pid_t, _ note: (String) -> Void) -> Bool {
         var place = proc_vnodepathinfo()
         guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &place, Int32(MemoryLayout<proc_vnodepathinfo>.size)) > 0 else { return false }
+        guard isWhole(&place.pvi_cdir) else { return false }
         note(text(&place.pvi_cdir.vip_path))
         let size = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0), stride = MemoryLayout<proc_fdinfo>.stride
         guard size > 0 else { return false }
@@ -53,13 +54,24 @@ enum OpenFiles {
         for file in files.prefix(got) where file.proc_fdtype == UInt32(PROX_FDTYPE_VNODE) {
             var info = vnode_fdinfowithpath()
             errno = 0
-            if proc_pidfdinfo(pid, file.proc_fd, PROC_PIDFDVNODEPATHINFO, &info, Int32(MemoryLayout<vnode_fdinfowithpath>.size)) > 0 { note(text(&info.pvip.vip_path)) }
+            if proc_pidfdinfo(pid, file.proc_fd, PROC_PIDFDVNODEPATHINFO, &info, Int32(MemoryLayout<vnode_fdinfowithpath>.size)) > 0 {
+                guard isWhole(&info.pvip) else { return false }
+                note(text(&info.pvip.vip_path))
+            }
             else if errno != EBADF && errno != ENOENT { // closed or deleted since the list was made
                 // macOS hides which protected files its own agents have open. Those never live in the temporary folder.
                 guard errno == EPERM, isSystem(pid) else { return false }
             }
         }
         return true
+    }
+
+    /// macOS cuts the start off a path that does not fit, without reporting an error. A path that long only counts when it leads to the very same file.
+    static func isWhole(_ info: inout vnode_info_path) -> Bool {
+        let path = text(&info.vip_path)
+        guard path.utf8.count >= Int(MAXPATHLEN) - 260 else { return true }
+        var now = stat()
+        return lstat(path, &now) == 0 && UInt64(now.st_ino) == info.vip_vi.vi_stat.vst_ino && UInt32(bitPattern: now.st_dev) == info.vip_vi.vi_stat.vst_dev
     }
 
     /// True for programs on the sealed system volume.

@@ -357,7 +357,8 @@ final class StopFlag: Sendable {
             let result = await Self.background { scanner.run(roots) }
             ticker.cancel()
             guard id == scanID, !result.cancelled else { return }
-            let modules = await Self.background { [days = Settings.shared.unusedDays] in
+            let days = Settings.shared.unusedDays
+            let modules = await Self.background {
                 (catalog.unusedModules(result.nodeModules, days: days), DevCatalog.projects(result.artifacts), DevCatalog.tools(home: home, fullAccess: access), SystemSpace.read())
             }
             guard id == scanID else { return }
@@ -366,6 +367,7 @@ final class StopFlag: Sendable {
             finish(result, modules: modules.0, system: modules.3)
             projects = modules.1
             measureTools(modules.2)
+            if days != Settings.shared.unusedDays { refreshModules() }
         }
     }
 
@@ -415,7 +417,7 @@ final class StopFlag: Sendable {
         let catalog = Catalog(home: home, fullAccess: fullAccess, temp: temp), found = foundModules, days = Settings.shared.unusedDays, version = treeVersion
         Task {
             let modules = await Self.background { catalog.unusedModules(found, days: days) }
-            guard version == treeVersion, run == nil, !scanning else { return }
+            guard version == treeVersion, days == Settings.shared.unusedDays, run == nil, !scanning else { return }
             withAnimation(Motion.move) { items = Self.sorted(items.filter { $0.category != .nodeModules } + modules) }
             selection.formIntersection(Set(items.map(\.id)))
         }
@@ -531,7 +533,7 @@ final class StopFlag: Sendable {
                 else {
                     run?.groups[g].left -= min(outcome.bytes, item.bytes)
                     if let i = items.firstIndex(where: { $0.id == item.id }) { items[i].bytes = left?.bytes ?? max(0, items[i].bytes - outcome.bytes) }
-                    if !flag.isSet { run?.problems.append("\(item.name): some files could not be removed") }
+                    if !flag.isSet { run?.problems.append("\(item.name): " + (outcome.error?.leftover ?? "some files could not be removed")) }
                 }
                 take(outcome.complete ? item.bytes : left.map { max(0, item.bytes - $0.bytes) } ?? outcome.bytes, from: item.path, left: outcome.complete ? nil : left)
             case .failure(RemovalError.missing):
@@ -568,6 +570,9 @@ final class StopFlag: Sendable {
     }
 
     func stopCleaning() { flag.set() }
+
+    /// True while something is being deleted or moved, so quitting has to wait a moment.
+    var isWorking: Bool { changing || run.map { !$0.finished } == true }
 
     // MARK: Moving to the Trash
 

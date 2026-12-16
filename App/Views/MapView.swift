@@ -118,10 +118,10 @@ struct MapView: View {
                     HStack(spacing: 5) {
                         Text("\(Format.bytes(detail.bytes)) · \(percent(detail.share)) of \(detail.parent)").lineLimit(1)
                         if let note = detail.note { Text("· " + note).lineLimit(1) }
-                        else if !detail.clean.isEmpty { 
+                        else if !detail.clean.isEmpty {
                             let safe = detail.clean.allSatisfy { $0.category.safety == .safe }
                             Text((safe ? "· ✦ " : "· ◇ ") + Format.bytes(detail.clean.reduce(0) { $0 + $1.bytes }) + (safe ? " safe to clean" : " to review")).foregroundStyle(safe ? Color.mint1 : .amber).fontWeight(.semibold).lineLimit(1)
-                         }
+                        }
                     }
                     .font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
                 }

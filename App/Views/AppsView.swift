@@ -254,7 +254,7 @@ struct UninstallSheet: View {
         ScrollView { VStack(alignment: .leading, spacing: 8) { ForEach(state.problems, id: \.self) { Text($0).font(.system(size: 13)).foregroundStyle(.secondary).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) } } }
             .frame(height: min(180, CGFloat(state.problems.count) * 40))
         HStack(spacing: 8) { Spacer()
-            if state.moved { Button("Undo") { model.dismiss(); model.undoTrash() }.buttonStyle(PillButton()) }
+            if state.moved { Button("Undo") { model.undoTrash(); model.dismiss() }.buttonStyle(PillButton()) }
             Button("Done") { model.dismiss() }.buttonStyle(PillButton(primary: true)).keyboardShortcut(.defaultAction) }
     }
 

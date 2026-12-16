@@ -9,6 +9,7 @@ struct CleanerApp: App {
         Window("Cleaner", id: "main") {
             RootView()
                 .environment(model)
+                .onAppear { delegate.model = model }
                 .frame(minWidth: 820, minHeight: 600)
         }
         .windowStyle(.hiddenTitleBar)
@@ -34,6 +35,17 @@ struct CleanerApp: App {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    var model: AppModel?
+    /// Stops a clean-up between two files first, so nothing is left half done under a temporary name.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let model, model.isWorking else { return .terminateNow }
+        model.stopCleaning()
+        Task {
+            while model.isWorking { try? await Task.sleep(for: .milliseconds(50)) }
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
     func applicationDidFinishLaunching(_ notification: Notification) { Settings.shared.begin() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }

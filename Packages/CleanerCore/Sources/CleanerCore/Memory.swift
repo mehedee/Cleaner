@@ -96,6 +96,13 @@ public enum MemoryUse {
         }.sorted { $0.bytes > $1.bytes }
     }
 
+    /// When a process started, to the microsecond. A process number is reused after a while, this pair is not.
+    public static func started(_ pid: pid_t) -> Double? {
+        var info = proc_bsdinfo()
+        guard pid > 0, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.size)) > 0 else { return nil }
+        return Double(info.pbi_start_tvsec) + Double(info.pbi_start_tvusec) / 1_000_000
+    }
+
     /// The outermost app around a program: "/Applications/A.app/Contents/Helpers/B.app/…" belongs to A.
     static func bundle(_ path: String) -> String? { path.range(of: ".app/").map { String(path[..<$0.lowerBound]) + ".app" } }
 }

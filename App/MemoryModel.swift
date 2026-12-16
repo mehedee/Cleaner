@@ -10,7 +10,9 @@ struct MemoryApp: Identifiable {
     let running: NSRunningApplication?
     /// Programs inside it that would stop too, such as a server in a terminal.
     let hosts: Bool
-    var id: String { group.id }
+    var started: Double = 0
+    /// One particular run of the app, so a pick never carries over to the next time it is opened.
+    var id: String { "\(group.id)#\(running?.processIdentifier ?? 0)#\(started)" }
 }
 
 /// Follows memory while its page is on screen. It only ever asks apps to quit, the way their own Quit command does.
@@ -52,10 +54,13 @@ struct MemoryApp: Identifiable {
         guard let sample, !Task.isCancelled else { return }
         if let now, sample.date > now.date { swapRate = Double(max(0, sample.swappedOut - now.swappedOut)) / sample.date.timeIntervalSince(now.date) }
         history = (history + [1 - Double(Self.free(sample)) / Double(max(1, sample.total))]).suffix(Self.points)
-        let running = Dictionary(NSWorkspace.shared.runningApplications.compactMap { app in app.bundleURL.map { ($0.path, app) } }, uniquingKeysWith: { a, b in a.activationPolicy == .regular ? a : b })
+        let running = Dictionary(grouping: NSWorkspace.shared.runningApplications.filter { $0.bundleURL != nil && !$0.isTerminated }) { $0.bundleURL!.path }
         var list: [MemoryApp] = [], rest: [MemoryGroup] = []
         for group in use.groups {
-            if group.isApp, let app = running[group.id], Self.mayQuit(app, group.id) { list.append(MemoryApp(group: group, running: app, hosts: group.parts.contains { Self.commands.contains($0.name) })) } else { rest.append(group) }
+            // An app that is open twice is not offered: its sizes are added up, and there is no telling which one was meant.
+            if group.isApp, let same = running[group.id], same.count == 1, Self.mayQuit(same[0], group.id), let started = MemoryUse.started(same[0].processIdentifier) {
+                list.append(MemoryApp(group: group, running: same[0], hosts: group.parts.contains { Self.commands.contains($0.name) }, started: started))
+            } else { rest.append(group) }
         }
         withAnimation(Motion.number) { now = sample; apps = list; others = rest; hidden = use.hidden }
         picked.formIntersection(Set(list.map(\.id)))
@@ -82,7 +87,7 @@ struct MemoryApp: Identifiable {
     /// Only a program that is still the very one shown is asked: same process, same start, same app.
     private static func current(_ app: MemoryApp) -> NSRunningApplication? {
         guard let shown = app.running, !shown.isTerminated, let now = NSRunningApplication(processIdentifier: shown.processIdentifier),
-              now.bundleIdentifier == shown.bundleIdentifier, now.launchDate == shown.launchDate, now.bundleURL == shown.bundleURL, mayQuit(now, app.id) else { return nil }
+              now.bundleIdentifier == shown.bundleIdentifier, MemoryUse.started(now.processIdentifier) == app.started, now.bundleURL == shown.bundleURL, mayQuit(now, app.group.id) else { return nil }
         return now
     }
 

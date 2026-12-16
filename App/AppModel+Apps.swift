@@ -39,12 +39,11 @@ extension AppModel {
             withAnimation(Motion.move) { apps = found }
             // What each app keeps elsewhere. Most sizes are already in the map; the rest are measured in one go.
             let all = found
-            let prints = await Self.background { all.filter { $0.protection == nil }.map { ($0.path, Uninstaller(home: home).footprint(of: $0, among: all, measure: false).items.filter(\.certain).map(\.path)) } }
+            // Looking into protected folders without access would make macOS ask about every app.
+            let prints = await Self.background { all.filter { $0.protection == nil }.map { ($0.path, Uninstaller(home: home).footprint(of: $0, among: all, measure: false, skipping: hidden).items.filter(\.certain).map(\.path)) } }
             guard run == appsRun else { return }
             var sizes: [String: Int64] = [:], unknown = found.filter { $0.bytes == 0 }.map(\.path)
             for (_, paths) in prints { for path in paths {
-                // Looking into these without access would make macOS ask about every app.
-                if hidden.contains(where: { path.hasPrefix($0 + "/") }) { continue }
                 if let bytes = inMap(path) { sizes[path] = bytes } else { unknown.append(path) }
             } }
             let missing = unknown
@@ -157,7 +156,7 @@ extension AppModel {
             }
             let place = moved[0].trashPath
             let rest = picked.isEmpty ? ([], []) : await Self.background {
-                tool.moveLeftovers(picked, of: app, among: Self.inventory(home), bundle: place, copies: { NSWorkspace.shared.urlsForApplications(withBundleIdentifier: app.bundleID).map(\.path) }) { Uninstaller.isRunning(app) || NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == app.bundleID } }
+                tool.moveLeftovers(picked, of: app, among: Self.inventory(home), bundle: place, copies: { NSWorkspace.shared.urlsForApplications(withBundleIdentifier: $0).map(\.path) }) { Uninstaller.isRunning(app) || NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == app.bundleID } }
             }
             moved += rest.0
             record(moved, title: rest.0.isEmpty ? app.name : "\(app.name) and \(rest.0.count) related \(rest.0.count == 1 ? "item" : "items")", skipped: rest.1)

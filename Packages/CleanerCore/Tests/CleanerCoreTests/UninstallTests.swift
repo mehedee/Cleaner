@@ -171,7 +171,23 @@ extension Sandbox {
     }
 }
 
-@Suite struct TemporaryTests {
+// One at a time: what one test holds open is seen by all of them.
+@Suite(.serialized) struct TemporaryTests {
+    /// macOS cuts the start off a path that is too long. Such a file must never look like it is somewhere else.
+    @Test func aCutOffPathIsNotTrusted() throws {
+        let box = try Sandbox()
+        var folder = open(box.home, O_RDONLY), name = String(repeating: "x", count: 200)
+        for i in 0..<7 {
+            name.replaceSubrange(name.startIndex...name.startIndex, with: "\(i)")
+            mkdirat(folder, name, 0o700)
+            let next = openat(folder, name, O_RDONLY)
+            close(folder); folder = next
+        }
+        #expect(OpenFiles.names(in: box.home) == nil)
+        close(folder)
+        #expect(OpenFiles.names(in: box.home) != nil)
+    }
+
     @Test func appCachesNeedAKnownApp() throws {
         let box = try Sandbox()
         for path in ["minecraft/saves/Cache/level.dat", "minecraft/Cache/x", "Slack/Cache/x", "Slack/Code Cache/x", "Slack/Local Storage/x", "Slack/storage/Cache/x"] { try box.file("Library/Application Support/" + path) }
@@ -293,7 +309,7 @@ extension Sandbox {
         // Moved to a backup folder, not the Trash: nothing is found, and the copy keeps its settings.
         try FileManager.default.moveItem(atPath: apps[0].path, toPath: box.home + "/Backup.app")
         #expect(box.uninstaller.findInTrash(apps[0]) == nil)
-        let result = box.uninstaller.moveLeftovers(items, of: apps[0], among: [], copies: { [box.home + "/Backup.app"] })
+        let result = box.uninstaller.moveLeftovers(items, of: apps[0], among: [], copies: { _ in [box.home + "/Backup.app"] })
         #expect(result.moved.isEmpty && box.exists("Library/Preferences/com.acme.tool.plist"))
         // Moved by hand, with the background service still installed.
         let late = box.uninstaller.moveLeftovers(items, of: apps[0], among: [])
@@ -313,7 +329,7 @@ extension Sandbox {
         try FileManager.default.moveItem(atPath: apps[0].path, toPath: box.home + "/gone.app")
         try box.app("Elsewhere/Tool.app", id: "com.acme.tool")
         var asked = 0
-        let result = box.uninstaller.moveLeftovers(items, of: apps[0], among: [], copies: { asked += 1; return [box.home + "/Elsewhere/Tool.app"] })
+        let result = box.uninstaller.moveLeftovers(items, of: apps[0], among: [], copies: { _ in asked += 1; return [box.home + "/Elsewhere/Tool.app"] })
         #expect(asked == 1 && result.moved.isEmpty && result.problems.count == 1)
         try box.app("Applications/Tool 2.app", id: "com.acme.tool")
         #expect(box.uninstaller.moveLeftovers(items, of: apps[0], among: []).moved.isEmpty)
@@ -346,6 +362,104 @@ extension Sandbox {
             }
             #expect(throws: RemovalError.changed) { try Remover(home: box.home).remove(item, stop: swap) }
             #expect(box.exists(path) && box.exists("kept"))
+        }
+    }
+
+    /// Runs `change` when the remover is about to look at its `count`th thing.
+    func at(_ count: Int, _ change: @escaping @Sendable () -> Void) -> @Sendable () -> Bool {
+        let seen = OSAllocatedUnfairLock(initialState: 0)
+        return { if seen.withLock({ $0 += 1; return $0 }) == count { change() }; return false }
+    }
+    func staged(_ folder: String) -> String? { (try? FileManager.default.contentsOfDirectory(atPath: folder))?.first { $0.hasPrefix(".cleaner-") } }
+
+    /// The folder is approved, but a file inside it is replaced just before its turn.
+    @Test func aReplacedChildIsNotDeleted() throws {
+        for (category, folder, name) in [(CategoryID.trash, ".Trash", "old"), (.nodeModules, "app", "node_modules"), (.appCaches, "Library/Caches", "com.example.chat")] {
+            let box = try Sandbox(), place = box.home + "/" + folder, kept = box.home + "/kept"
+            try box.file("app/package.json"); try box.file("\(folder)/\(name)/a")
+            let item = box.item(category, "\(folder)/\(name)")
+            #expect(throws: RemovalError.changed) {
+                try Remover(home: box.home).remove(item, stop: at(3) {
+                    guard let now = staged(place) else { return }
+                    rename("\(place)/\(now)/a", kept)
+                    FileManager.default.createFile(atPath: "\(place)/\(now)/a", contents: Data("new".utf8))
+                })
+            }
+            #expect(try String(contentsOfFile: "\(place)/\(name)/a", encoding: .utf8) == "new")
+            #expect(box.exists("kept") && staged(place) == nil && staged("\(place)/\(name)") == nil)
+        }
+    }
+
+    /// Someone takes the folder, or one around it, out of the Trash halfway.
+    @Test func aRestoredFolderIsLeftAlone() throws {
+        for count in 3...5 {
+            let box = try Sandbox(), trash = box.home + "/.Trash", back = box.home + "/Back"
+            try box.file(".Trash/old/in/a"); try box.file(".Trash/old/in/b")
+            let item = box.item(.trash, ".Trash/old")
+            let result = Result { try Remover(home: box.home).remove(item, stop: at(count) { if let now = staged(trash) { rename("\(trash)/\(now)", back) } }) }
+            let left = ["a", "b"].filter { box.exists("Back/in/" + $0) }.count
+            #expect(left == (count == 5 ? 1 : 2) && staged(back + "/in") == nil, "\(count)")
+            if case .success(let outcome) = result { #expect(!outcome.complete) }
+        }
+    }
+
+    /// An empty folder that takes the place of the one being cleared is not the approved one.
+    @Test func aReplacedFolderIsNotRemoved() throws {
+        let box = try Sandbox(), trash = box.home + "/.Trash", away = box.home + "/away"
+        try box.file(".Trash/old/a")
+        let item = box.item(.trash, ".Trash/old")
+        let outcome = try Remover(home: box.home).remove(item, stop: at(4) {
+            guard let now = staged(trash) else { return }
+            rename("\(trash)/\(now)", away); mkdir("\(trash)/\(now)", 0o755)
+        })
+        #expect(!outcome.complete && box.exists("away") && staged(trash) != nil)
+    }
+
+    /// The old name is taken again before the rest could get it back, so the rest is named instead of hidden.
+    @Test func whatCannotGoBackIsReported() throws {
+        let box = try Sandbox(), trash = box.home + "/.Trash"
+        try box.file(".Trash/old/a"); try box.file(".Trash/old/b")
+        let item = box.item(.trash, ".Trash/old"), calls = OSAllocatedUnfairLock(initialState: 0)
+        let outcome = try Remover(home: box.home).remove(item, stop: {
+            guard calls.withLock({ $0 += 1; return $0 }) >= 4 else { return false }
+            mkdir(trash + "/old", 0o755); return true
+        })
+        let name = try #require(staged(trash))
+        #expect(!outcome.complete && outcome.error == .left(trash.replacingOccurrences(of: "/var/", with: "/private/var/").replacingOccurrences(of: "/private/private", with: "/private") + "/" + name))
+        #expect(outcome.error?.leftover != nil)
+    }
+
+    @Test func stopGivesTheNameBack() throws {
+        let box = try Sandbox(), calls = OSAllocatedUnfairLock(initialState: 0)
+        for name in ["a", "b", "c"] { try box.file(".Trash/old/" + name) }
+        let outcome = try Remover(home: box.home).remove(box.item(.trash, ".Trash/old"), stop: { calls.withLock { $0 += 1; return $0 } >= 4 })
+        #expect(!outcome.complete && outcome.error == nil && staged(box.home + "/.Trash") == nil)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: box.home + "/.Trash/old").count == 2)
+    }
+
+    @Test func protectedFoldersAreNotLookedInto() throws {
+        let box = try Sandbox()
+        try box.app("Applications/Tool.app", id: "com.acme.tool")
+        try box.file("Library/Containers/com.acme.tool/a"); try box.file("Library/Cookies/com.acme.tool.binarycookies"); try box.file("Library/Preferences/com.acme.tool.plist")
+        let apps = box.uninstaller.apps(), hidden: Set<String> = [box.home + "/Library/Containers", box.home + "/Library/Cookies"]
+        #expect(box.uninstaller.footprint(of: apps[0], among: apps).items.count == 3)
+        #expect(box.uninstaller.footprint(of: apps[0], among: apps, skipping: hidden).items.map(\.kind) == [.settings])
+    }
+
+    /// A separate app with a helper's identifier is installed after the list was made.
+    @Test func aHelpersNewOwnerKeepsItsData() throws {
+        for indexed in [false, true] {
+            let box = try Sandbox()
+            try box.app("Applications/Tool.app", id: "com.acme.tool"); try box.app("Applications/Tool.app/Contents/Helpers/H.app", id: "com.acme.tool.helper")
+            try box.file("Library/Preferences/com.acme.tool.plist"); try box.file("Library/Preferences/com.acme.tool.helper.plist")
+            let apps = box.uninstaller.apps(), items = box.uninstaller.footprint(of: apps[0], among: apps).items
+            #expect(items.count == 2)
+            try FileManager.default.moveItem(atPath: apps[0].path, toPath: box.home + "/gone.app")
+            let place = indexed ? "Elsewhere/H.app" : "Applications/H.app"
+            try box.app(place, id: "com.acme.tool.helper")
+            let result = box.uninstaller.moveLeftovers(items, of: apps[0], among: [], copies: { $0 == "com.acme.tool.helper" ? [box.home + "/" + place] : [] })
+            #expect(result.moved.map(\.name) == ["com.acme.tool.plist"] && result.problems.count == 1 && box.exists("Library/Preferences/com.acme.tool.helper.plist"))
+            for item in result.moved { try? Remover(home: box.home).restore(item) }
         }
     }
 
@@ -389,6 +503,12 @@ extension Sandbox {
         let paths: [pid_t: String] = [1: "/Applications/A.app/Contents/MacOS/A", 2: "/Applications/A.app/Contents/Frameworks/H.app/Contents/MacOS/H", 3: "/usr/local/bin/node", 4: "/usr/sbin/tool"]
         let groups = MemoryUse.group([.init(pid: 1, owner: 1, path: paths[1]!, bytes: 5), .init(pid: 2, owner: 2, path: paths[2]!, bytes: 7), .init(pid: 3, owner: 1, path: paths[3]!, bytes: 9), .init(pid: 4, owner: 4, path: paths[4]!, bytes: 2)], paths)
         #expect(groups.map(\.name) == ["A", "tool"] && groups[0].bytes == 21 && groups[0].count == 3 && groups[0].parts.map(\.name) == ["node", "H", "A"] && !groups[1].isApp)
+    }
+
+    @Test func everyStartIsDifferent() throws {
+        func run() throws -> Double? { let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/sleep"); p.arguments = ["5"]; try p.run(); defer { p.terminate() }; return MemoryUse.started(p.processIdentifier) }
+        let first = try #require(try run()), second = try #require(try run())
+        #expect(first != second && MemoryUse.started(getpid()) == MemoryUse.started(getpid()))
     }
 
     @Test func measuresThisProcess() { #expect(MemoryUse.read().groups.contains { $0.pids.contains(getpid()) && $0.bytes > 0 }) }

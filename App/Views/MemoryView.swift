@@ -80,14 +80,14 @@ struct MemoryView: View {
     // MARK: Apps
 
     private func row(_ app: MemoryApp) -> some View {
-        let on = memory.picked.contains(app.id), expanded = open.contains(app.id), top = max(1, memory.apps.first?.group.bytes ?? 1)
+        let on = memory.picked.contains(app.id), expanded = open.contains(app.group.id), top = max(1, memory.apps.first?.group.bytes ?? 1)
         return VStack(spacing: 0) {
             HStack(spacing: 13) {
                 Button { if memory.picked.remove(app.id) == nil { memory.picked.insert(app.id) } } label: { CheckMark(state: on ? .on : .off).padding(8).contentShape(Circle()) }
                     .buttonStyle(.plain).padding(-8).disabled(memory.working).accessibilityLabel("Select \(app.group.name)").accessibilityValue(on ? "selected" : "not selected")
-                Button { FrameRate.boost(); withAnimation(Motion.move) { if expanded { open.remove(app.id) } else { open.insert(app.id) } } } label: {
+                Button { FrameRate.boost(); withAnimation(Motion.move) { if expanded { open.remove(app.group.id) } else { open.insert(app.group.id) } } } label: {
                     HStack(spacing: 13) {
-                        AppIcon(path: app.id, size: 32)
+                        AppIcon(path: app.group.id, size: 32)
                         VStack(alignment: .leading, spacing: 5) {
                             HStack(spacing: 8) { Text(app.group.name).font(.system(size: 14, weight: .semibold)).lineLimit(1); Text(note(app)).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1) }
                             GeometryReader { space in Capsule().fill(.primary.opacity(0.08)).overlay(alignment: .leading) { Capsule().fill(Color.sky).frame(width: max(4, space.size.width * CGFloat(app.group.bytes) / CGFloat(top))) } }.frame(height: 4)
@@ -188,7 +188,7 @@ struct QuitSheet: View {
             SheetTitle(title: list.count == 1 ? "Quit \(list[0].group.name)?" : "Quit \(list.count) apps?", detail: "This can free up to \(Format.memory(list.reduce(0) { $0 + $1.group.bytes })). Apps with unsaved work will ask you first. Cleaner never forces an app to close.")
             ScrollView {
                 VStack(spacing: 0) {
-                    ForEach(list) { app in HStack(spacing: 12) { AppIcon(path: app.id, size: 28); Text(app.group.name); Spacer(); Text(Format.memory(app.group.bytes)).monospacedDigit().foregroundStyle(.secondary) }.frame(height: 42) }
+                    ForEach(list) { app in HStack(spacing: 12) { AppIcon(path: app.group.id, size: 28); Text(app.group.name); Spacer(); Text(Format.memory(app.group.bytes)).monospacedDigit().foregroundStyle(.secondary) }.frame(height: 42) }
                 }
                 .padding(.trailing, 10)
             }
