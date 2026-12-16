@@ -1,0 +1,6 @@
+.DS_Store
+build/
+.build/
+*.xcodeproj
+# Local progress pages; not committed until a policy is chosen
+docs/artifacts/
