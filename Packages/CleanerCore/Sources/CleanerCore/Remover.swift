@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 
 public enum RemovalError: Error, Equatable, LocalizedError {
-    case notAllowed, linkedFolder, missing, changed, inUse, otherVolume, tool(String), system(Int32)
+    case notAllowed, linkedFolder, missing, changed, inUse, otherVolume, needsFinder, cloud, tool(String), system(Int32)
     public var errorDescription: String? {
         switch self {
         case .notAllowed: "This location is protected"
@@ -11,6 +11,8 @@ public enum RemovalError: Error, Equatable, LocalizedError {
         case .changed: "Changed since the scan"
         case .inUse: "The app is open"
         case .otherVolume: "On another disk"
+        case .needsFinder: "macOS needs your password for this"
+        case .cloud: "Synced with iCloud, so it would also go from your other devices"
         case .tool(let text): text
         case .system(let code): String(cString: strerror(code))
         }
@@ -20,7 +22,9 @@ public enum RemovalError: Error, Equatable, LocalizedError {
 /// The only code in the app that deletes anything. It re-checks every path when it runs and refuses anything outside the list below.
 public struct Remover: Sendable {
     public let home: String
-    public init(home: String) { self.home = home }
+    /// The per-user temporary folder, fully resolved. The only place outside the home folder anything is deleted from.
+    public let temp: String?
+    public init(home: String, temp: String? = nil) { self.home = home; self.temp = temp }
 
     /// Folders whose direct children may be deleted.
     static let parents: [CategoryID: [String]] = [
@@ -34,6 +38,14 @@ public struct Remover: Sendable {
 
     /// Throws unless `item` is exactly the kind of path its category allows.
     public func validate(_ item: CleanItem) throws {
+        if let temp, item.path.hasPrefix(temp + "/") {
+            let name = String(item.path.dropFirst(temp.count + 1))
+            guard temp.hasPrefix("/"), temp.count > 1, item.category == .temporary, item.removal == .delete, !name.contains("/") else { throw RemovalError.notAllowed }
+            var s = stat()
+            guard lstat(item.path, &s) == 0 else { throw RemovalError.missing }
+            guard Catalog.isAbandoned(temp, name), !OpenFiles.names(in: temp).contains(name) else { throw RemovalError.inUse }
+            return
+        }
         let prefix = home + "/"
         guard home.count > 1, item.path.hasPrefix(prefix), item.category != .docker else { throw RemovalError.notAllowed }
         let relative = String(item.path.dropFirst(prefix.count))
@@ -48,6 +60,11 @@ public struct Remover: Sendable {
         case (_, .simulator): throw RemovalError.notAllowed
         case (.packages, _):
             guard Catalog.packageCaches.contains(where: { $0.1 == relative }) else { throw RemovalError.notAllowed }
+        case (.temporary, _):
+            guard Catalog.toolCaches.contains(where: { $0.1 == relative }) else { throw RemovalError.notAllowed }
+        case (.appCaches, _) where parts.count == 4 && relative.hasPrefix("Library/Application Support/"):
+            guard Catalog.chromium[String(parts[2])] != nil, Catalog.chromiumCaches.contains(name) else { throw RemovalError.notAllowed }
+            if Self.hasLiveLock(home + "/" + parent) { throw RemovalError.inUse }
         case (.nodeModules, _):
             guard name == "node_modules", parts.count >= 2, parts[0] != "Library", !parts.contains(where: { $0.hasPrefix(".") }),
                   parts.filter({ $0 == "node_modules" }).count == 1,
@@ -79,8 +96,15 @@ public struct Remover: Sendable {
             guard lstat(item.path, &s) != 0 else { throw RemovalError.tool("Xcode could not delete this simulator") }
             return Outcome(bytes: size, complete: true)
         }
-        let parts = item.path.dropFirst(home.count + 1).split(separator: "/", omittingEmptySubsequences: false)
-        let parent = try openParent(of: parts)
+        let parts: [Substring], parent: Int32
+        if let temp, item.path.hasPrefix(temp + "/") {
+            parts = [item.path.dropFirst(temp.count + 1)]
+            parent = open(temp, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard parent >= 0 else { throw RemovalError.system(errno) }
+        } else {
+            parts = item.path.dropFirst(home.count + 1).split(separator: "/", omittingEmptySubsequences: false)
+            parent = try openParent(of: parts)
+        }
         defer { close(parent) }
         var info = stat()
         let name = String(parts.last!)
@@ -92,7 +116,7 @@ public struct Remover: Sendable {
     }
 
     /// Opens each folder from the home folder down without following links, so a swapped-in link cannot redirect a delete.
-    private func openParent(of parts: [Substring]) throws -> Int32 {
+    func openParent(of parts: [Substring]) throws -> Int32 {
         var fd = open(home, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
         guard fd >= 0 else { throw RemovalError.system(errno) }
         var base = stat()
@@ -108,6 +132,13 @@ public struct Remover: Sendable {
             guard here.st_dev == base.st_dev else { close(fd); throw RemovalError.otherVolume }
         }
         return fd
+    }
+
+    /// Chromium apps leave a link named after the process that has the folder open.
+    static func hasLiveLock(_ folder: String) -> Bool {
+        guard let target = try? FileManager.default.destinationOfSymbolicLink(atPath: folder + "/SingletonLock"),
+              let pid = target.split(separator: "-").last.flatMap({ pid_t($0) }), pid > 0 else { return false }
+        return kill(pid, 0) == 0 || errno == EPERM
     }
 
     private struct Run {
@@ -160,29 +191,116 @@ public struct Remover: Sendable {
         guard process.terminationStatus == 0 else { throw RemovalError.tool("Xcode could not delete this simulator") }
     }
 
-    // MARK: Personal files
+    // MARK: Moving to the Trash
 
-    public struct Trashed: Sendable, Hashable { public let file: LargeFile; public let trashPath: String }
+    /// Something that now sits in the Trash, with enough detail to put exactly that thing back.
+    public struct Trashed: Sendable, Hashable {
+        public let path: String, trashPath: String, bytes: Int64
+        /// Set when it came from the Large Files list.
+        public var file: LargeFile?
+        let inode: UInt64, device: Int32
+        public var name: String { (path as NSString).lastPathComponent }
+        public init(path: String, trashPath: String, bytes: Int64, inode: UInt64, device: Int32, file: LargeFile? = nil) {
+            self.path = path; self.trashPath = trashPath; self.bytes = bytes; self.inode = inode; self.device = device; self.file = file
+        }
+    }
 
     /// Moves a personal file to the Trash after confirming it is still the file that was scanned.
     public func moveToTrash(_ file: LargeFile) throws -> Trashed {
+        let parts = try personalParts(file.path)
+        let info = try identify(parts)
+        guard info.st_mode & S_IFMT == S_IFREG, UInt64(info.st_ino) == file.inode, info.st_dev == file.device else { throw RemovalError.changed }
+        var moved = try Self.trash(file.path, info, bytes: file.bytes)
+        moved.file = file
+        return moved
+    }
+
+    /// The main folders of an account. Their contents may be moved, the folders themselves may not.
+    public static let mainFolders: Set<String> = ["Applications", "Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures", "Public", "Sites",
+        "Projects", "Developer", "Code", "src", "dev", "repos", "workspace", "www", "git", "GitHub", "Herd", "Dropbox", "OneDrive", "Google Drive"]
+    private static let mainLowercased = Set(mainFolders.map { $0.lowercased() })
+
+    private func personalParts(_ path: String) throws -> [Substring] {
         let prefix = home + "/"
-        guard file.path.hasPrefix(prefix) else { throw RemovalError.notAllowed }
-        let parts = file.path.dropFirst(prefix.count).split(separator: "/", omittingEmptySubsequences: false)
-        guard let first = parts.first, first != "Library", !parts.contains(where: { $0.isEmpty || $0.hasPrefix(".") }) else { throw RemovalError.notAllowed }
+        guard home.count > 1, path.hasPrefix(prefix) else { throw RemovalError.notAllowed }
+        let parts = path.dropFirst(prefix.count).split(separator: "/", omittingEmptySubsequences: false)
+        guard let first = parts.first, first.lowercased() != "library", !parts.contains(where: { $0.isEmpty || $0.hasPrefix(".") }) else { throw RemovalError.notAllowed }
+        return parts
+    }
+
+    private func identify(_ parts: [Substring]) throws -> stat {
         let parent = try openParent(of: parts)
         defer { close(parent) }
         var info = stat()
         guard fstatat(parent, String(parts.last!), &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw RemovalError.missing }
-        guard info.st_mode & S_IFMT == S_IFREG, UInt64(info.st_ino) == file.inode, info.st_dev == file.device else { throw RemovalError.changed }
-        var destination: NSURL?
-        try FileManager.default.trashItem(at: URL(fileURLWithPath: file.path), resultingItemURL: &destination)
-        guard let path = destination?.path else { throw RemovalError.missing }
-        return Trashed(file: file, trashPath: path)
+        return info
     }
 
-    /// Puts a trashed file back. Fails rather than overwriting something new at the old location.
+    /// Throws when the map must not offer "Move to Trash" for this path. Returns the item's identity otherwise.
+    @discardableResult public func checkOwn(_ path: String) throws -> FileIdentity {
+        let parts = try personalParts(path)
+        if parts.count == 1, Self.mainLowercased.contains(parts[0].lowercased()) { throw RemovalError.notAllowed }
+        // Apps have their own page, and a project's dependencies only make sense as a whole.
+        guard !parts.contains(where: { $0.lowercased().hasSuffix(".app") }), !parts.dropLast().contains("node_modules") else { throw RemovalError.notAllowed }
+        let info = try identify(parts)
+        guard [S_IFREG, S_IFDIR].contains(info.st_mode & S_IFMT), info.st_uid == getuid() || home != NSHomeDirectory() else { throw RemovalError.notAllowed }
+        // Nothing from inside a package such as a photo library, or from inside a hidden folder.
+        var folder = home
+        for part in parts {
+            folder += "/" + part
+            let values = try? URL(fileURLWithPath: folder).resourceValues(forKeys: [.isPackageKey, .isHiddenKey, .isUbiquitousItemKey])
+            if values?.isHidden == true || (folder != path && values?.isPackage == true) { throw RemovalError.notAllowed }
+            if values?.isUbiquitousItem == true { throw RemovalError.cloud }
+        }
+        if info.st_mode & S_IFMT == S_IFDIR, Self.containsMount(path) { throw RemovalError.otherVolume }
+        return FileIdentity(inode: UInt64(info.st_ino), device: info.st_dev)
+    }
+
+    /// Moves one of the user's own files or folders to the Trash.
+    public func trashOwn(_ path: String, expecting identity: FileIdentity, bytes: Int64) throws -> Trashed {
+        guard try checkOwn(path) == identity else { throw RemovalError.changed }
+        return try Self.trash(path, identify(personalParts(path)), bytes: bytes)
+    }
+
+    private static func containsMount(_ path: String) -> Bool {
+        var list: UnsafeMutablePointer<statfs>?
+        let count = getmntinfo(&list, MNT_NOWAIT)
+        guard let list, count > 0 else { return false }
+        return (0..<Int(count)).contains { i in
+            withUnsafePointer(to: &list[i].f_mntonname) { $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) } }.hasPrefix(path + "/")
+        }
+    }
+
+    /// macOS resolves the path itself, so the result is checked too: if something else was swapped in, it goes straight back.
+    static func trash(_ path: String, _ info: stat, bytes: Int64) throws -> Trashed {
+        var destination: NSURL?
+        do { try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: &destination) }
+        catch let error as NSError {
+            let code = (error.userInfo[NSUnderlyingErrorKey] as? NSError)?.code ?? error.code
+            if error.code == NSFileWriteNoPermissionError || error.code == NSFileReadNoPermissionError || code == Int(EACCES) || code == Int(EPERM) { throw RemovalError.needsFinder }
+            throw RemovalError.tool(error.localizedDescription)
+        }
+        guard let moved = destination?.path else { throw RemovalError.missing }
+        return try confirm(path, moved, info, bytes: bytes)
+    }
+
+    static func confirm(_ path: String, _ moved: String, _ info: stat, bytes: Int64) throws -> Trashed {
+        var now = stat()
+        guard lstat(moved, &now) == 0 else { throw RemovalError.missing }
+        guard now.st_ino == info.st_ino, now.st_dev == info.st_dev else {
+            _ = renamex_np(moved, path, UInt32(RENAME_EXCL))
+            throw RemovalError.changed
+        }
+        return Trashed(path: path, trashPath: moved, bytes: bytes, inode: UInt64(now.st_ino), device: now.st_dev)
+    }
+
+    /// Puts a trashed item back. Fails rather than overwriting something new at the old location.
     public func restore(_ trashed: Trashed) throws {
-        guard renamex_np(trashed.trashPath, trashed.file.path, UInt32(RENAME_EXCL)) == 0 else { throw RemovalError.system(errno) }
+        var now = stat()
+        guard lstat(trashed.trashPath, &now) == 0 else { throw RemovalError.missing }
+        guard UInt64(now.st_ino) == trashed.inode, now.st_dev == trashed.device else { throw RemovalError.changed }
+        guard renamex_np(trashed.trashPath, trashed.path, UInt32(RENAME_EXCL)) == 0 else { throw RemovalError.system(errno) }
     }
 }
+
+public struct FileIdentity: Hashable, Sendable { public let inode: UInt64; public let device: Int32 }

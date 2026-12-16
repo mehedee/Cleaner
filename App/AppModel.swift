@@ -5,13 +5,13 @@ import SwiftUI
 import os
 
 enum Tab: String, CaseIterable, Identifiable {
-    case overview, clean, files, map
+    case overview, clean, files, apps, map
     var id: String { rawValue }
     var title: String {
-        switch self { case .overview: "Overview"; case .clean: "Clean Up"; case .files: "Large Files"; case .map: "Disk Map" }
+        switch self { case .overview: "Overview"; case .clean: "Clean Up"; case .files: "Large Files"; case .apps: "Apps"; case .map: "Disk Map" }
     }
     var symbol: String {
-        switch self { case .overview: "internaldrive"; case .clean: "sparkles"; case .files: "doc"; case .map: "square.grid.2x2" }
+        switch self { case .overview: "internaldrive"; case .clean: "sparkles"; case .files: "doc"; case .apps: "app.badge"; case .map: "square.grid.2x2" }
     }
 }
 
@@ -27,7 +27,7 @@ enum Segment: Int, CaseIterable, Identifiable {
     }
 }
 
-enum Sheet: Equatable { case auto, confirm, access }
+enum Sheet: Equatable { case auto, confirm, access, uninstall }
 
 /// What the cleaning window shows while work is in progress.
 struct CleanRun {
@@ -45,6 +45,12 @@ struct CleanRun {
     var stopped = false
     var problems: [String] = []
     var total: Int64 { groups.reduce(0) { $0 + $1.total } }
+}
+
+struct TrashMove {
+    let trashed: [Remover.Trashed]; let files: [LargeFile]; let items: [CleanItem]
+    /// The map's detail for each moved path, for when the Trash itself is not on the map.
+    var nodes: [String: DiskNode] = [:]
 }
 
 struct Toast: Equatable { let id = UUID(); let text: String; let undo: Bool }
@@ -82,13 +88,30 @@ final class StopFlag: Sendable {
     var selection: Set<String> = []
     var fileSelection: Set<String> = []
     var autoCategories: Set<CategoryID> = [.appCaches, .xcode, .packages, .logs]
+    /// Exactly what the confirmation window shows and cleans. Nothing else that happens to be ticked can slip in.
+    private(set) var confirmList: [CleanItem] = []
+
+    // Disk Map
     var mapPath: [String] = []
+    var mapSelection: [String]?
+    var mapBack: [[String]] = []
+    var mapForward: [[String]] = []
+    var mapLoading = false
+    @ObservationIgnored var smallItems: [[String]: DiskNode] = [:]
+
+    // Apps
+    var apps: [AppRecord] = []
+    var loadingApps = false
+    var uninstall: UninstallRun?
+    @ObservationIgnored var appsLoaded = false
 
     let home: String
     @ObservationIgnored private var scanner: DiskScanner?
     @ObservationIgnored private var scanID = 0
     @ObservationIgnored private var flag = StopFlag()
-    @ObservationIgnored private var trashed: [Remover.Trashed] = []
+    /// Everything moved to the Trash since the app opened, newest last, so each move can be undone.
+    private(set) var moves: [TrashMove] = []
+    @ObservationIgnored let temp: String?
     @ObservationIgnored private var started = false
 
     nonisolated static let projectFolders: Set<String> = ["Projects", "Developer", "Code", "code", "Sites", "src", "dev", "Dev", "repos", "Repos", "workspace", "Workspace", "www", "git", "GitHub", "Herd"]
@@ -99,6 +122,11 @@ final class StopFlag: Sendable {
         home = ProcessInfo.processInfo.environment["CLEANER_HOME"] ?? home
         #endif
         self.home = home
+        var temp = home == NSHomeDirectory() ? Catalog.systemTemp() : nil
+        #if DEMO
+        if home != NSHomeDirectory() { temp = ProcessInfo.processInfo.environment["CLEANER_TEMP"] }
+        #endif
+        self.temp = temp
         fullAccess = Self.checkAccess(home)
         readVolume()
     }
@@ -120,7 +148,7 @@ final class StopFlag: Sendable {
         var clean: Int64 = 0
         for item in cleanable {
             clean += item.bytes
-            let index = Self.segment(forFirst: firstComponent(item.path))
+            let index = segment(of: item.path)
             values[index] = max(0, values[index] - item.bytes)
         }
         var result: [Segment: Int64] = [.cleanable: clean]
@@ -128,6 +156,10 @@ final class StopFlag: Sendable {
         for segment in [Segment.apps, .projects, .library, .personal] { result[segment] = values[segment.rawValue]; known += values[segment.rawValue] }
         result[.system] = scanning ? values[Segment.system.rawValue] : max(0, used - known)
         return result
+    }
+
+    private func segment(of path: String) -> Int {
+        path.hasPrefix(home + "/") ? Self.segment(forFirst: firstComponent(path)) : path.hasPrefix("/Applications/") ? 0 : 4
     }
 
     private func firstComponent(_ path: String) -> String {
@@ -152,6 +184,7 @@ final class StopFlag: Sendable {
     func recheckAccess() {
         let now = Self.checkAccess(home)
         refreshBusy()
+        refreshUninstall()
         guard now != fullAccess else { return }
         fullAccess = now
         if now { if sheet == .access { dismiss() }; startScan() }
@@ -176,9 +209,13 @@ final class StopFlag: Sendable {
         guard run == nil else { return }
         FrameRate.boost()
         withAnimation(Motion.move) { self.tab = tab }
+        if tab == .apps, !appsLoaded { loadApps() }
     }
     func present(_ sheet: Sheet) { guard run == nil else { return }; FrameRate.boost(); withAnimation(Motion.sheet) { self.sheet = sheet; toast = nil } }
-    func dismiss() { FrameRate.boost(); withAnimation(Motion.sheet) { sheet = nil; run = nil } }
+    func dismiss() {
+        guard uninstall?.stage != .working else { return }
+        FrameRate.boost(); withAnimation(Motion.sheet) { sheet = nil; run = nil }
+    }
     func openAutoClean() { if canAutoClean { refreshBusy(); present(.auto) } }
 
     // MARK: Scanning
@@ -208,7 +245,7 @@ final class StopFlag: Sendable {
         free = Int64(values?.volumeAvailableCapacity ?? 0)
     }
 
-    private func refreshBusy() {
+    func refreshBusy() {
         let running = NSWorkspace.shared.runningApplications
         let ids = running.compactMap(\.bundleIdentifier), names = Set(running.filter { $0.activationPolicy == .regular }.compactMap(\.localizedName))
         busyIDs = Set(items.filter { item in
@@ -224,7 +261,7 @@ final class StopFlag: Sendable {
         guard run == nil else { return }
         scanner?.cancel()
         scanID += 1
-        let id = scanID, home = home, access = fullAccess, catalog = Catalog(home: home, fullAccess: access)
+        let id = scanID, home = home, access = fullAccess, catalog = Catalog(home: home, fullAccess: access, temp: temp)
         readVolume()
         FrameRate.boost()
         withAnimation(Motion.move) {
@@ -283,8 +320,8 @@ final class StopFlag: Sendable {
         if rest > 0 { other.append(DiskNode(name: fullAccess ? "macOS" : "macOS and folders not scanned", isDirectory: false, bytes: rest)) }
         top.append(DiskNode(name: "System and other", bytes: other.reduce(0) { $0 + $1.bytes }, children: other.sorted { $0.bytes > $1.bytes }))
         tree = DiskNode(name: "Macintosh HD", bytes: top.reduce(0) { $0 + $1.bytes }, children: top.sorted { $0.bytes > $1.bytes })
-        treeVersion += 1
-        mapPath = []
+        treeChanged()
+        if tab == .apps || appsLoaded { loadApps() }
         FrameRate.boost()
         withAnimation(Motion.number) {
             files = result.largeFiles
@@ -297,7 +334,7 @@ final class StopFlag: Sendable {
 
     /// Uses the installed app's real name where the cache only carries an identifier.
     private static func named(_ item: CleanItem) -> CleanItem {
-        guard item.category == .appCaches, item.owners.count == 1, let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: item.owners[0]) else { return item }
+        guard item.category == .appCaches, item.owners.count == 1, !item.path.contains("/Library/Application Support/"), let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: item.owners[0]) else { return item }
         return CleanItem(category: item.category, name: app.deletingPathExtension().lastPathComponent, path: item.path, bytes: item.bytes, removal: item.removal, owners: item.owners)
     }
 
@@ -319,7 +356,7 @@ final class StopFlag: Sendable {
         return roots
     }
 
-    nonisolated private static func background<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+    nonisolated static func background<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: work()) }
         }
@@ -338,12 +375,19 @@ final class StopFlag: Sendable {
 
     // MARK: Cleaning
 
+    /// Opens the confirmation window for exactly these items.
+    func review(_ list: [CleanItem]) {
+        refreshBusy()
+        confirmList = list.filter { !isBusy($0) && $0.category.safety != .locked }
+        if !confirmList.isEmpty { present(.confirm) }
+    }
+
     func clean(_ picked: [CleanItem]) {
         refreshBusy()
         let list = picked.filter { !isBusy($0) && $0.category.safety != .locked }
         guard !list.isEmpty, run == nil, !scanning else { return }
         let order = CategoryID.allCases.filter { c in list.contains { $0.category == c } }
-        let flag = StopFlag(), remover = Remover(home: home)
+        let flag = StopFlag(), remover = Remover(home: home, temp: temp)
         self.flag = flag
         FrameRate.boost()
         withAnimation(Motion.sheet) {
@@ -358,7 +402,9 @@ final class StopFlag: Sendable {
                     if flag.isSet { break }
                     withAnimation(Motion.move) { run?.groups[g].status = .working; run?.groups[g].note = item.name }
                     let clock = ContinuousClock.now
-                    let result = await Self.background { Result { try remover.remove(item, stop: { flag.isSet }) } }
+                    // An app may have been opened since the window appeared.
+                    refreshBusy()
+                    let result: Result<Remover.Outcome, Error> = isBusy(item) ? .failure(RemovalError.inUse) : await Self.background { Result { try remover.remove(item, stop: { flag.isSet }) } }
                     // Tiny items finish in microseconds; a short beat keeps the progress readable.
                     if clock.duration(to: .now) < .milliseconds(60) { try? await Task.sleep(for: .milliseconds(list.count > 40 ? 12 : 60)) }
                     apply(result, to: item, group: g)
@@ -405,56 +451,90 @@ final class StopFlag: Sendable {
 
     /// Keeps the bar and the map in step without rescanning the disk.
     private func take(_ bytes: Int64, from path: String) {
-        let index = Self.segment(forFirst: firstComponent(path))
+        let index = segment(of: path)
         raw[index] = max(0, raw[index] - bytes)
-        tree?.subtract(bytes, at: (["Home"] + path.dropFirst(home.count + 1).split(separator: "/").map(String.init))[...])
+        if let place = mapComponents(path) { tree?.subtract(bytes, at: place[...]); treeChanged() }
+    }
+
+    /// The scan replaced or changed the tree. The map stays in the nearest folder that still exists.
+    func treeChanged() {
+        smallItems = [:]
         treeVersion += 1
-        mapPath = []
+        keepMapPlace()
     }
 
     func stopCleaning() { flag.set() }
 
-    // MARK: Large files
+    // MARK: Moving to the Trash
 
     func trashSelectedFiles() {
         let list = files.filter { fileSelection.contains($0.id) }, remover = Remover(home: home)
         guard !list.isEmpty else { return }
         Task {
-            let results = await Self.background { list.map { file in (file, Result { try remover.moveToTrash(file) }) } }
-            trashed = results.compactMap { try? $0.1.get() }
-            let moved = Set(trashed.map(\.file.id)), failed = results.count - moved.count
-            FrameRate.boost()
-            withAnimation(Motion.move) {
-                files.removeAll { moved.contains($0.id) }
-                fileSelection = []
-                if fullAccess || home != NSHomeDirectory() {
-                    for t in trashed { items.append(CleanItem(category: .trash, name: t.file.name, path: t.trashPath, bytes: t.file.bytes)) }
-                }
-            }
-            for t in trashed { take(t.file.bytes, from: t.file.path); raw[Segment.library.rawValue] += t.file.bytes }
+            let results = await Self.background { list.map { file in Result { try remover.moveToTrash(file) } } }
+            let moved = results.compactMap { try? $0.get() }, failed = results.count - moved.count
+            fileSelection = []
+            record(moved)
             let word = moved.count == 1 ? "file" : "files"
             notify(failed > 0 ? "\(moved.count) moved to Trash, \(failed) could not be moved" : "\(moved.count) \(word) moved. Empty the Trash to free space.", undo: !moved.isEmpty)
         }
     }
 
+    /// Updates every page after something moved to the Trash, and remembers how to put it back.
+    func record(_ moved: [Remover.Trashed]) {
+        guard !moved.isEmpty else { return }
+        func inside(_ path: String) -> Bool { moved.contains { path == $0.path || path.hasPrefix($0.path + "/") } }
+        var move = TrashMove(trashed: moved, files: files.filter { inside($0.path) }, items: items.filter { inside($0.path) })
+        FrameRate.boost()
+        withAnimation(Motion.move) {
+            files.removeAll { inside($0.path) }
+            items.removeAll { inside($0.path) }
+            if fullAccess { items = Self.sorted(items + moved.map { CleanItem(category: .trash, name: $0.name, path: $0.trashPath, bytes: $0.bytes) }) }
+        }
+        selection.subtract(move.items.map(\.id))
+        fileSelection.subtract(move.files.map(\.id))
+        for t in moved { move.nodes[t.path] = relocate(from: t.path, to: t.trashPath, bytes: t.bytes, saved: nil) }
+        moves.append(move)
+        treeChanged()
+    }
+
+    @discardableResult private func relocate(from: String, to: String, bytes: Int64, saved: DiskNode?) -> DiskNode? {
+        raw[segment(of: from)] = max(0, raw[segment(of: from)] - bytes)
+        raw[segment(of: to)] += bytes
+        guard let tree else { return nil }
+        let start = mapComponents(from), found = start.flatMap { tree.remove(at: $0[...]) }
+        if found == nil, let start { tree.subtract(bytes, at: start[...]) }
+        let node = found ?? saved ?? DiskNode(name: (from as NSString).lastPathComponent, isDirectory: false, bytes: bytes)
+        if let end = mapComponents(to), end.count > 1 { tree.insert(node.renamed(end.last!), at: end.dropLast()) }
+        return node
+    }
+
     func undoTrash() {
-        let list = trashed, remover = Remover(home: home)
-        trashed = []
+        guard run == nil, !scanning, let last = moves.popLast() else { return }
+        let remover = Remover(home: home)
         Task {
-            let restored = await Self.background { list.filter { (try? remover.restore($0)) != nil } }
+            let results = await Self.background { last.trashed.map { t in (t, (try? remover.restore(t)) != nil) } }
+            let back = results.filter(\.1).map(\.0), stuck = results.filter { !$0.1 }.map(\.0)
+            func returned(_ path: String) -> Bool { back.contains { path == $0.path || path.hasPrefix($0.path + "/") } }
             FrameRate.boost()
             withAnimation(Motion.move) {
-                files = (files + restored.map(\.file)).sorted { $0.bytes > $1.bytes }
-                let paths = Set(restored.map(\.trashPath))
-                items.removeAll { paths.contains($0.path) }
+                let gone = Set(back.map(\.trashPath))
+                items = Self.sorted(items.filter { !gone.contains($0.path) } + last.items.filter { returned($0.path) })
+                files = (files + last.files.filter { returned($0.path) }).sorted { $0.bytes > $1.bytes }
                 toast = nil
             }
-            for t in restored { raw[Self.segment(forFirst: firstComponent(t.file.path))] += t.file.bytes; raw[2] = max(0, raw[2] - t.file.bytes) }
-            if restored.count < list.count { notify("Some files could not be put back. They are still in the Trash.", undo: false) }
+            for t in back { relocate(from: t.trashPath, to: t.path, bytes: t.bytes, saved: last.nodes[t.path]) }
+            treeChanged()
+            if appsLoaded, last.trashed.contains(where: { $0.path.hasSuffix(".app") }) { loadApps() }
+            guard !stuck.isEmpty else { return }
+            let kept = stuck.filter { FileManager.default.fileExists(atPath: $0.trashPath) }
+            // Still undoable, for example once the old place is free again.
+            if !kept.isEmpty { moves.append(TrashMove(trashed: kept, files: last.files, items: last.items, nodes: last.nodes)) }
+            notify(kept.count == stuck.count ? "\(stuck[0].name) could not be put back. In the Trash, right-click it and choose Put Back." : "\(stuck[0].name) is no longer in the Trash.", undo: false)
         }
     }
 
-    private func notify(_ text: String, undo: Bool) {
+    func notify(_ text: String, undo: Bool) {
         let new = Toast(text: text, undo: undo)
         withAnimation(Motion.sheet) { toast = new }
         Task {

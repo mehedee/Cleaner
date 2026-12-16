@@ -51,7 +51,7 @@ struct AutoSheet: View {
 struct ConfirmSheet: View {
     @Environment(AppModel.self) private var model
     var body: some View {
-        let list = model.chosen, review = list.contains { $0.category.safety == .review }
+        let list = model.confirmList, review = list.contains { $0.category.safety == .review }
         VStack(spacing: 16) {
             SheetTitle(title: "Clean \(list.count) \(list.count == 1 ? "item" : "items")?",
                        detail: review ? "This includes items marked Review. Removing them is permanent." : "Apps can rebuild all of these. They skip the Trash.")
@@ -120,7 +120,7 @@ struct RunSheet: View {
             HStack {
                 if run.finished { HStack(spacing: 4) { if run.stopped { Text("Stopped early.") }; ByteText(model.free); Text("free now.") }.foregroundStyle(.secondary) }
                 Spacer()
-                if run.finished { Button("Done") { model.dismiss(); model.show(.overview) }.buttonStyle(PillButton(primary: true)).keyboardShortcut(.defaultAction) }
+                if run.finished { Button("Done") { model.dismiss(); if model.tab != .map { model.show(.overview) } }.buttonStyle(PillButton(primary: true)).keyboardShortcut(.defaultAction) }
                 else { Button(stopping ? "Stopping" : "Stop") { stopping = true; model.stopCleaning() }.buttonStyle(PillButton()).keyboardShortcut(.cancelAction).disabled(stopping) }
             }
         }

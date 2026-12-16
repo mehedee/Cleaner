@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Holds the four screens. Only the visible one is live, and Core Animation moves them,
+/// Holds the screens. Only the visible one is live, and Core Animation moves them,
 /// so a switch stays at the display's full rate even while the app is busy.
 struct Pages: NSViewRepresentable {
     let model: AppModel
@@ -9,7 +9,7 @@ struct Pages: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Container { Container(model: model, tab: tab) }
     func updateNSView(_ view: Container, context: Context) { view.show(tab) }
-    /// Fills whatever space is offered. Without this, macOS measures all four screens on every frame.
+    /// Fills whatever space is offered. Without this, macOS measures every screen on every frame.
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: Container, context: Context) -> CGSize? { proposal.replacingUnspecifiedDimensions() }
 
     private struct Page: View {
@@ -21,6 +21,7 @@ struct Pages: NSViewRepresentable {
                 case .overview: OverviewView()
                 case .clean: CleanView()
                 case .files: FilesView()
+                case .apps: AppsView()
                 case .map: MapView()
                 }
             }

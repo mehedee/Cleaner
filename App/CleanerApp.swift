@@ -24,6 +24,7 @@ struct CleanerApp: App {
             CommandMenu("Clean") {
                 Button(model.scanning ? "Stop Scan" : "Rescan") { model.toggleScan() }.keyboardShortcut("r").disabled(model.run != nil)
                 Button("Auto Clean…") { model.openAutoClean() }.keyboardShortcut("k").disabled(!model.canAutoClean)
+                Button("Undo Last Move to Trash") { model.undoTrash() }.disabled(model.moves.isEmpty || model.run != nil || model.sheet != nil || model.scanning)
                 Divider()
                 Button("Full Disk Access…") { model.present(.access) }
             }

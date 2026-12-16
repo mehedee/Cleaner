@@ -54,7 +54,7 @@ struct CleanView: View {
             .padding(.bottom, 44) // The list ends behind the middle of the floating bar.
             .overlay(alignment: .bottom) {
                 FloatingBar(bytes: model.chosen.reduce(0) { $0 + $1.bytes }) {
-                    Button("Review and Clean") { model.present(.confirm) }.buttonStyle(PillButton(primary: true)).disabled(model.chosen.isEmpty || model.scanning)
+                    Button("Review and Clean") { model.review(model.chosen) }.buttonStyle(PillButton(primary: true)).disabled(model.chosen.isEmpty || model.scanning)
                 }
             }
         }

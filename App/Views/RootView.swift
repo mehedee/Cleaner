@@ -59,12 +59,13 @@ struct RootView: View {
 
     @ViewBuilder private var overlay: some View {
         if covered {
-            Color.black.opacity(0.28).contentShape(Rectangle()).onTapGesture { if model.run == nil { model.dismiss() } }
+            Color.black.opacity(0.28).contentShape(Rectangle()).onTapGesture { if model.run == nil, model.uninstall?.stage != .working { model.dismiss() } }
                 .transition(.opacity).accessibilityHidden(true)
             Group {
                 if let run = model.run { RunSheet(run: run) }
                 else if model.sheet == .auto { AutoSheet() }
                 else if model.sheet == .confirm { ConfirmSheet() }
+                else if model.sheet == .uninstall, let state = model.uninstall { UninstallSheet(state: state) }
                 else { AccessSheet() }
             }
             .padding(26).frame(width: 460).background(SheetTint()).glass(RoundedRectangle(cornerRadius: 26, style: .continuous))

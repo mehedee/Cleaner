@@ -7,7 +7,6 @@ enum Motion {
     static var move: Animation? { reduced ? nil : .spring(duration: 0.42, bounce: 0.08) }
     static var sheet: Animation? { reduced ? nil : .spring(duration: 0.46, bounce: 0.16) }
     static var number: Animation? { reduced ? nil : .spring(duration: 0.85, bounce: 0) }
-    static var zoom: Animation? { reduced ? nil : .spring(duration: 0.55, bounce: 0.04) }
 }
 
 /// Asks ProMotion displays to run at 120 Hz while something is moving, then lets them slow down to save power.
@@ -83,13 +82,13 @@ extension CategoryID {
     var color: Color {
         switch self {
         case .appCaches: .sky; case .xcode: .indigo1; case .packages: .amber; case .logs: .slate; case .editors: .indigo1
-        case .simulators: .coral; case .nodeModules: .mint1; case .trash: .slate; case .docker: .sky
+        case .simulators: .coral; case .nodeModules: .mint1; case .temporary: .amber; case .trash: .slate; case .docker: .sky
         }
     }
     var symbol: String {
         switch self {
         case .appCaches: "macwindow"; case .xcode: "hammer.fill"; case .packages: "shippingbox.fill"; case .logs: "doc.text.fill"
-        case .editors: "curlybraces"; case .simulators: "iphone"; case .nodeModules: "folder.fill"; case .trash: "trash.fill"; case .docker: "lock.fill"
+        case .editors: "curlybraces"; case .simulators: "iphone"; case .nodeModules: "folder.fill"; case .temporary: "clock.fill"; case .trash: "trash.fill"; case .docker: "lock.fill"
         }
     }
 }
