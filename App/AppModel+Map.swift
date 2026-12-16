@@ -121,8 +121,8 @@ extension AppModel {
 
     // MARK: Cleaning from the map
 
-    /// Cleanable bytes one and two levels below `path`, keyed by the names leading there.
-    func mapCleanable(_ path: [String]) -> [[String]: Int64] {
+    /// Bytes Cleaner can free one and two levels below `path`, keyed by the names leading there. Safe ones and ones to review are kept apart.
+    func mapCleanable(_ path: [String]) -> (safe: [[String]: Int64], review: [[String]: Int64]) {
         let place = path.filter { $0 != Self.small }
         var safe: [[String]: Int64] = [:], review: [[String]: Int64] = [:]
         for item in items where item.category.safety != .locked && !isBusy(item) {
@@ -132,7 +132,7 @@ extension AppModel {
                 if item.category.safety == .safe { safe[key, default: 0] += item.bytes } else { review[key, default: 0] += item.bytes }
             }
         }
-        return safe.merging(review) { safe, _ in safe }
+        return (safe, review)
     }
 
     /// `checked` also asks the disk whether the block may be moved, so leave it off while the pointer is only passing by.
@@ -173,7 +173,7 @@ extension AppModel {
         Task {
             defer { endChange() }
             switch await Self.background({ Result { try remover.trashOwn(file, expecting: identity, bytes: bytes) } }) {
-            case .success(let moved): mapSelection = nil; record([moved]); notify("\(moved.name) moved. Empty the Trash to free space.", undo: true)
+            case .success(let moved): mapSelection = nil; record([moved], title: moved.name); notify("\(moved.name) moved. Empty the Trash to free space.", undo: true)
             case .failure(let error): notify("\(detail.name) was not moved. \(error.localizedDescription).", undo: false)
             }
         }

@@ -7,7 +7,9 @@ enum Demo {
     static func play(_ model: AppModel) async {
         let env = ProcessInfo.processInfo.environment
         guard let out = env["CLEANER_SHOTS"], env["CLEANER_HOME"] != nil else { return }
-        if let look = env["CLEANER_LOOK"] { NSApp.appearance = NSAppearance(named: look == "light" ? .aqua : .darkAqua) }
+        let settings = Settings.shared
+        settings.theme = env["CLEANER_LOOK"].flatMap(Settings.Theme.init) ?? .obsidian
+        settings.iconStyle = .gloss; settings.appIcon = .obsidian; settings.unusedDays = 90; settings.largeMinimum = 100_000_000
         var log: [String] = [], stamps: [CFTimeInterval] = []
         func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
         func shot(_ name: String) async {
@@ -100,7 +102,28 @@ enum Demo {
             log.append("smaller items: \(model.mapPath.map(AppModel.label)) \(model.mapNode(model.mapPath)?.children.map(\.name) ?? [])"); await shot("map-small")
             model.mapGo(["Home"]); await wait(0.5)
         }
+        /// Every page, quickly, in one finish.
+        func gallery(_ name: String) async {
+            for tab in Tab.allCases { model.show(tab); await wait(tab == .memory ? 2.6 : 0.9); await shot("\(name)-\(tab.rawValue)") }
+            model.show(.overview); await wait(0.6)
+            model.openAutoClean(); await wait(0.8); await shot("\(name)-sheet"); model.dismiss(); await wait(0.6)
+        }
+        func memory() async {
+            await measure("tab to memory", 0.8) { model.show(.memory) }
+            await wait(3)
+            await measure("memory live", 5) {}
+            let names = ["Ballast", "Stubborn"]
+            model.memory.picked = Set(model.memory.apps.filter { names.contains($0.group.name) }.map(\.id))
+            log.append("memory: picked \(model.memory.chosen.map(\.group.name).sorted()), offered \(model.memory.apps.count), never offered Finder \(!model.memory.apps.contains { $0.group.name == "Finder" })")
+            guard model.memory.chosen.count == 2, model.memory.prepare() else { return }
+            model.present(.quit); await wait(0.7); await shot("quit-sheet"); model.dismiss()
+            model.memory.quit { model.log($0) }; await wait(2)
+            while model.memory.working { await wait(0.1) }
+            await wait(0.6); await shot("quit-done")
+            log.append("memory: \(model.memory.closing.map { "\(($0.key as NSString).lastPathComponent) \($0.value)" }.sorted()), more available \(model.memory.result.map { (MemoryModel.free($0.after) - MemoryModel.free($0.before)) >> 20 } ?? -1) MB")
+        }
         NSApp.activate(ignoringOtherApps: true)
+        NSApp.windows.first { $0.isVisible }?.level = .floating // a covered window draws nothing to measure
         model.dismiss()
         while model.scanning { await wait(0.05) }
         await wait(1.2)
@@ -108,11 +131,29 @@ enum Demo {
         log.append("selected \(model.chosen.map(\.name).sorted())")
         log.append("files \(model.files.map(\.name))")
         await shot("overview")
+        if let only = env["CLEANER_GALLERY"] {
+            for name in only.split(separator: ",").compactMap({ Settings.Theme(rawValue: String($0)) }) { settings.theme = name; await wait(0.5); await gallery(name.rawValue) }
+            settings.iconStyle = .line; model.show(.clean); await wait(0.8); await shot("icons-line")
+            settings.iconStyle = .colour; await wait(0.5); await shot("icons-colour"); settings.iconStyle = .gloss
+            try? "gallery done".write(toFile: out + "/log.txt", atomically: true, encoding: .utf8)
+            NSApp.terminate(nil); return
+        }
+        if let loop = env["CLEANER_LOOP"] {
+            for i in 0..<14 {
+                if loop == "sheet" { await measure("sheet \(i)", 0.8) { model.present(.auto) }; model.dismiss(); await wait(0.6) }
+                else { await measure("rescan \(i)", 1.6) { model.startScan() }; while model.scanning { await wait(0.05) } }
+            }
+            try? log.joined(separator: "\n").write(toFile: out + "/log.txt", atomically: true, encoding: .utf8)
+            NSApp.terminate(nil); return
+        }
+        model.present(.system); await wait(0.8); await shot("system"); model.dismiss(); await wait(0.6)
         await measure("rescan", 1.6) { model.startScan() }
         while model.scanning { await wait(0.05) }
         await wait(1.2)
         await measure("tab change", 0.8) { model.show(.clean) }
         await shot("clean")
+        model.cleanLevel = .review; await wait(0.5); await shot("clean-hidden"); model.cleanLevel = nil
+        log.append("logs wait for review: \(!model.safeItems.contains { $0.category == .logs } && model.items.contains { $0.category == .logs })")
         await measure("tab to files", 0.8) { model.show(.files) }
         model.fileSelection = Set(model.files.prefix(1).map(\.id))
         await wait(0.5); await shot("files")
@@ -128,7 +169,16 @@ enum Demo {
         while model.loadingApps { await wait(0.05) }
         await wait(0.5); await shot("apps")
         if env["CLEANER_TRASH"] != nil { await uninstall() }
+        await measure("tab to developer", 0.8) { model.show(.developer) }
+        await shot("developer"); log.append("developer: \(model.projects.map { "\($0.kind) \(($0.project! as NSString).lastPathComponent)" }.sorted()) tools \(model.tools.map(\.name))")
+        settings.unusedDays = 180; model.refreshModules(); await wait(0.5); log.append("unused after 180 days: \(model.items(in: .nodeModules).count)"); settings.unusedDays = 90; model.refreshModules(); await wait(0.5)
         await map()
+        if env["CLEANER_TRASH"] != nil { await memory() }
+        await measure("tab to activity", 0.8) { model.show(.activity) }
+        await wait(0.4); await shot("activity"); log.append("activity: \(model.activity.map { "\($0.kind) \($0.title)" }), moves left \(model.moves.count)")
+        await measure("tab to settings", 0.8) { model.show(.settings) }
+        await measure("theme change", 0.8) { settings.theme = settings.look.dark ? .porcelain : .obsidian }
+        settings.theme = env["CLEANER_LOOK"].flatMap(Settings.Theme.init) ?? .obsidian; await wait(0.4)
         await measure("back to overview", 0.8) { model.show(.overview) }
         await measure("sheet", 0.8) { model.openAutoClean() }
         await shot("auto")
@@ -150,7 +200,8 @@ enum Demo {
         await click(-60, fromTop: 34); while model.scanning { await wait(0.05) }
         log.append("click rescan worked: \(model.treeVersion > scans)")
         await wait(0.8)
-        await click(-110, fromTop: 612); log.append("click auto clean: \(model.sheet == .auto)")
+        let height = NSApp.windows.first { $0.isVisible }!.contentView!.bounds.height, width = NSApp.windows.first { $0.isVisible }!.contentView!.bounds.width
+        await click(198 + (width - 198) / 2 - 90, fromTop: height - 70); log.append("click auto clean: \(model.sheet == .auto)")
         await wait(0.3)
         await measure("cleaning", 1.4) { model.clean(model.safeItems.filter { model.autoCategories.contains($0.category) }) }
         await shot("cleaning")

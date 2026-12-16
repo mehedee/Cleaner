@@ -1,7 +1,7 @@
 import CleanerCore
 import SwiftUI
 
-private struct SheetTitle: View {
+struct SheetTitle: View {
     let title: String, detail: String
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -29,7 +29,7 @@ struct AutoSheet: View {
                         Spacer()
                         Toggle(category.title, isOn: Binding { model.autoCategories.contains(category) } set: { on in
                             withAnimation(Motion.number) { if on { model.autoCategories.insert(category) } else { model.autoCategories.remove(category) } }
-                        }).toggleStyle(.switch).labelsHidden().tint(.action)
+                        }).toggleStyle(.switch).labelsHidden().tint(.mint1)
                     }
                     .frame(height: 56)
                     Divider().opacity(0.5)
@@ -131,7 +131,7 @@ struct AccessSheet: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         VStack(spacing: 18) {
-            IconTile(symbol: "lock.open.fill", color: .action, size: 52)
+            IconTile(symbol: "lock.open.fill", color: .sky, size: 52)
             VStack(spacing: 8) {
                 Text(model.fullAccess ? "Full Disk Access is on" : "See your whole disk").font(.system(size: 21, weight: .bold))
                 Text(model.fullAccess ? "Cleaner can measure every folder in your account." : "macOS protects Documents, Downloads, the Trash and app data. Turn on Full Disk Access so Cleaner can measure them. Nothing leaves your Mac.")

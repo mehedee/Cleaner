@@ -27,10 +27,10 @@ public enum CategoryID: String, CaseIterable, Sendable, Identifiable {
         case .appCaches: "Temporary files. Apps rebuild them when needed."
         case .xcode: "Your next build will take longer, once."
         case .packages: "Downloaded again on the next install."
-        case .logs: "Old activity and crash logs."
+        case .logs: "You may still need these to look into a problem."
         case .editors: "May include your editor's local edit history."
         case .simulators: "Simulator apps and their data will be lost."
-        case .nodeModules: "In projects not touched for 90 days."
+        case .nodeModules: "In projects you have not touched for a while."
         case .temporary: "Not used for a day, plus downloads kept by command-line tools."
         case .trash: "Emptying is permanent."
         case .docker: "May hold databases. Clean it from Docker itself."
@@ -39,8 +39,8 @@ public enum CategoryID: String, CaseIterable, Sendable, Identifiable {
 
     public var safety: Safety {
         switch self {
-        case .appCaches, .xcode, .packages, .logs: .safe
-        case .editors, .simulators, .nodeModules, .temporary, .trash: .review
+        case .appCaches, .xcode, .packages: .safe
+        case .logs, .editors, .simulators, .nodeModules, .temporary, .trash: .review
         case .docker: .locked
         }
     }
@@ -236,7 +236,7 @@ public struct Catalog: Sendable {
             }
             guard let s = node.pointee.fts_statp?.pointee, s.st_uid == getuid() else { return false }
             let file = Int32(node.pointee.fts_info) == FTS_F, name = (String(cString: node.pointee.fts_path) as NSString).lastPathComponent.lowercased()
-            if name.hasSuffix("lock") || name.hasSuffix(".lck") || name.hasSuffix(".pid") { return false }
+            if name.hasSuffix("lock") || name.contains("lockfile") || name.contains(".lock") || name.hasSuffix(".lck") || name.hasSuffix(".pid") { return false }
             // A second name elsewhere means something else may be using the same file.
             if file, s.st_nlink > 1 || access(node.pointee.fts_accpath, R_OK) != 0 { return false }
             // Listing a folder updates its read time, so only files count for that.

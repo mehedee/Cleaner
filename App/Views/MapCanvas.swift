@@ -3,7 +3,10 @@ import CleanerCore
 import SwiftUI
 
 struct Tile {
-    let path: [String], bytes: Int64, color: NSColor, opens: Bool, clean: Int64
+    let path: [String], bytes: Int64, color: NSColor, opens: Bool
+    /// What Cleaner can free inside: safe to remove, and worth a look first.
+    var clean: Int64 = 0, review: Int64 = 0
+    var mark: String { clean > 0 ? "✦" : review > 0 ? "◇" : "" }
     var rect = CGRect.zero // 0...1 in both directions
     var inner: [Tile] = []
     var name: String { AppModel.label(path.last ?? "") }
@@ -50,9 +53,9 @@ private extension CGRect {
 
 /// One folder's worth of blocks. Built only when the canvas needs it.
 struct MapLevel {
-    let path: [String], version: Int, items: Int, busy: Int
+    let path: [String], version: Int, items: Int, busy: Int, look: Look.ID
     let build: (CGFloat) -> [Tile]
-    func matches(_ other: MapLevel) -> Bool { path == other.path && version == other.version && items == other.items && busy == other.busy }
+    func matches(_ other: MapLevel) -> Bool { path == other.path && version == other.version && items == other.items && busy == other.busy && look == other.look }
 
     static func tiles(_ model: AppModel, _ path: [String], aspect: CGFloat) -> [Tile] {
         guard let node = model.mapNode(path) else { return [] }
@@ -62,14 +65,14 @@ struct MapLevel {
             if path == ["Home"] { return name == "Library" ? NSColor(.amber) : name.hasPrefix(".") ? slate : AppModel.projectFolders.contains(name) ? NSColor(.indigo1) : name == "Applications" ? NSColor(.sky) : NSColor(.coral) }
             return hues[index % hues.count]
         }
-        let clean = model.mapCleanable(path), limit = path.last == AppModel.small ? 80 : AppModel.shownTiles
+        let marks = model.mapCleanable(path), limit = path.last == AppModel.small ? 80 : AppModel.shownTiles
         var list = node.children.prefix(limit).enumerated().map { i, child in
-            var tile = Tile(path: path + [child.name], bytes: child.bytes, color: color(child.name, i), opens: !child.children.isEmpty, clean: clean[[child.name]] ?? 0)
-            tile.inner = child.children.prefix(14).filter { $0.bytes > child.bytes / 60 }.map { Tile(path: path + [child.name, $0.name], bytes: $0.bytes, color: tile.color, opens: !$0.children.isEmpty, clean: clean[[child.name, $0.name]] ?? 0) }
+            var tile = Tile(path: path + [child.name], bytes: child.bytes, color: color(child.name, i), opens: !child.children.isEmpty, clean: marks.safe[[child.name]] ?? 0, review: marks.review[[child.name]] ?? 0)
+            tile.inner = child.children.prefix(14).filter { $0.bytes > child.bytes / 60 }.map { Tile(path: path + [child.name, $0.name], bytes: $0.bytes, color: tile.color, opens: !$0.children.isEmpty, clean: marks.safe[[child.name, $0.name]] ?? 0, review: marks.review[[child.name, $0.name]] ?? 0) }
             return tile
         }
         let rest = node.bytes - list.reduce(0) { $0 + $1.bytes }
-        if rest > node.bytes / 500, path.last != AppModel.small { list.append(Tile(path: path + [AppModel.small], bytes: rest, color: slate, opens: model.mapFile(path) != nil, clean: 0)) }
+        if rest > node.bytes / 500, path.last != AppModel.small { list.append(Tile(path: path + [AppModel.small], bytes: rest, color: slate, opens: model.mapFile(path) != nil)) }
         return Treemap.layout(list.filter { $0.bytes > 0 }.sorted { $0.bytes > $1.bytes }, aspect: aspect)
     }
 }
@@ -197,7 +200,7 @@ struct MapCanvas: NSViewRepresentable {
 
         private func draw() -> CALayer {
             let holder = CALayer(), dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua, scale = window?.backingScaleFactor ?? 2
-            let ink = (dark ? NSColor.white : NSColor(white: 0.08, alpha: 1)), mint = dark ? NSColor(srgbRed: 0.55, green: 1, blue: 0.85, alpha: 1) : NSColor(srgbRed: 0, green: 0.36, blue: 0.28, alpha: 1)
+            let ink = (dark ? NSColor.white : NSColor(white: 0.08, alpha: 1)), mint = dark ? NSColor(srgbRed: 0.62, green: 1, blue: 0.87, alpha: 1) : NSColor(srgbRed: 0, green: 0.33, blue: 0.25, alpha: 1), gold = dark ? NSColor(srgbRed: 1, green: 0.89, blue: 0.66, alpha: 1) : NSColor(srgbRed: 0.36, green: 0.24, blue: 0, alpha: 1)
             func text(_ value: String, _ size: CGFloat, _ weight: NSFont.Weight, _ color: NSColor, _ frame: CGRect, right: Bool = false) -> CATextLayer {
                 let layer = CATextLayer()
                 let style: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight), .foregroundColor: color]
@@ -215,7 +218,7 @@ struct MapCanvas: NSViewRepresentable {
             }
             CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
             holder.anchorPoint = .zero; holder.frame = bounds
-            let strong: CGFloat = dark ? 0.6 : 0.52
+            let strong: CGFloat = dark ? 0.62 : 0.5
             for i in tiles.indices {
                 let tile = tiles[i], f = frame(tile)
                 guard f.width > 0.5, f.height > 0.5 else { continue }
@@ -224,23 +227,24 @@ struct MapCanvas: NSViewRepresentable {
                 block.colors = [tile.color.withAlphaComponent(strong).cgColor, tile.color.withAlphaComponent(strong - 0.18).cgColor]
                 block.startPoint = .zero; block.endPoint = CGPoint(x: 1, y: 1)
                 block.cornerRadius = min(12, f.width / 4, f.height / 4); block.cornerCurve = .continuous
-                block.borderWidth = 0.75; block.borderColor = NSColor.white.withAlphaComponent(0.22).cgColor
+                block.borderWidth = 0.75; block.borderColor = NSColor.white.withAlphaComponent(dark ? 0.2 : 0.5).cgColor
+                let free = tile.clean > 0 ? tile.clean : tile.review, tone = tile.clean > 0 ? mint : gold
                 holder.addSublayer(block)
                 if f.width > 44, f.height > 28 {
                     block.addSublayer(text(tile.name, f.width > 80 ? 13.5 : 11.5, .semibold, ink, CGRect(x: 10, y: 6, width: f.width - 18, height: 18)))
                     if f.height > 46 {
-                        let size = Format.bytes(tile.bytes), mark = tile.clean > 0 && f.width > 130
+                        let size = Format.bytes(tile.bytes), mark = free > 0 && f.width > 150
                         block.addSublayer(text(size, 12.5, .regular, ink.withAlphaComponent(0.82), CGRect(x: 10, y: 24, width: f.width - 18, height: 17)))
-                        if mark { block.addSublayer(text("✦ \(Format.bytes(tile.clean))", 12.5, .semibold, mint, CGRect(x: 76, y: 24, width: f.width - 84, height: 17))) }
-                        else if tile.clean > 0, f.width > 84 { block.addSublayer(text("✦", 12.5, .semibold, mint, CGRect(x: f.width - 22, y: 24, width: 14, height: 17))) }
-                    } else if tile.clean > 0, f.width > 90 { block.addSublayer(text("✦", 12, .semibold, mint, CGRect(x: f.width - 20, y: 7, width: 14, height: 16))) }
-                } else if tile.clean > 0, f.width > 16, f.height > 16 { block.addSublayer(text("✦", 11, .semibold, mint, CGRect(x: f.width / 2 - 6, y: f.height / 2 - 8, width: 13, height: 15))) }
+                        if mark { block.addSublayer(text("\(tile.mark) \(Format.bytes(free))", 12.5, .semibold, tone, CGRect(x: 76, y: 24, width: f.width - 84, height: 17), right: true)) }
+                        else if free > 0, f.width > 84 { block.addSublayer(text(tile.mark, 12.5, .semibold, tone, CGRect(x: f.width - 22, y: 24, width: 14, height: 17))) }
+                    } else if free > 0, f.width > 90 { block.addSublayer(text(tile.mark, 12, .semibold, tone, CGRect(x: f.width - 20, y: 7, width: 14, height: 16))) }
+                } else if free > 0, f.width > 16, f.height > 16 { block.addSublayer(text(tile.mark, 11, .semibold, tone, CGRect(x: f.width / 2 - 6, y: f.height / 2 - 8, width: 13, height: 15))) }
 
                 guard let area = inside(f), !tile.inner.isEmpty else { tiles[i].inner = []; continue }
                 // Leaves room for what the second level does not show.
                 let shown = tile.inner.reduce(0) { $0 + $1.bytes }
                 var list = tile.inner
-                if tile.bytes > shown { list.append(Tile(path: [], bytes: tile.bytes - shown, color: tile.color, opens: false, clean: 0)) }
+                if tile.bytes > shown { list.append(Tile(path: [], bytes: tile.bytes - shown, color: tile.color, opens: false)) }
                 list = Treemap.layout(list.sorted { $0.bytes > $1.bytes }, aspect: area.width / area.height).filter { !$0.path.isEmpty }
                 tiles[i].inner = list
                 for child in list {
@@ -252,9 +256,9 @@ struct MapCanvas: NSViewRepresentable {
                     cell.cornerRadius = min(6, g.width / 4, g.height / 4); cell.cornerCurve = .continuous
                     block.addSublayer(cell)
                     if g.width > 54, g.height > 20 {
-                        cell.addSublayer(text((child.clean > 0 ? "✦ " : "") + child.name, 11, .medium, child.clean > 0 ? mint : ink.withAlphaComponent(0.85), CGRect(x: 6, y: 3, width: g.width - 10, height: 14)))
-                        if g.height > 36 { cell.addSublayer(text(Format.bytes(child.bytes), 10.5, .regular, ink.withAlphaComponent(0.62), CGRect(x: 6, y: 17, width: g.width - 10, height: 14))) }
-                    } else if child.clean > 0, g.width > 13, g.height > 13 { cell.addSublayer(text("✦", 9.5, .medium, mint, CGRect(x: g.width / 2 - 5, y: g.height / 2 - 6, width: 11, height: 12))) }
+                        cell.addSublayer(text((child.mark.isEmpty ? "" : child.mark + " ") + child.name, 11, .medium, child.clean > 0 ? mint : child.review > 0 ? gold : ink.withAlphaComponent(0.9), CGRect(x: 6, y: 3, width: g.width - 10, height: 14)))
+                        if g.height > 36 { cell.addSublayer(text(Format.bytes(child.bytes), 10.5, .regular, ink.withAlphaComponent(0.72), CGRect(x: 6, y: 17, width: g.width - 10, height: 14))) }
+                    } else if !child.mark.isEmpty, g.width > 13, g.height > 13 { cell.addSublayer(text(child.mark, 9.5, .medium, child.clean > 0 ? mint : gold, CGRect(x: g.width / 2 - 5, y: g.height / 2 - 6, width: 11, height: 12))) }
                 }
             }
             return holder
@@ -362,7 +366,7 @@ struct MapCanvas: NSViewRepresentable {
             setAccessibilityChildren(tiles.map { tile in
                 let block = Block()
                 block.setAccessibilityRole(.button); block.setAccessibilityParent(self)
-                block.setAccessibilityLabel("\(tile.name), \(Format.bytes(tile.bytes))" + (tile.clean > 0 ? ", \(Format.bytes(tile.clean)) cleanable" : ""))
+                block.setAccessibilityLabel("\(tile.name), \(Format.bytes(tile.bytes))" + (tile.clean > 0 ? ", \(Format.bytes(tile.clean)) safe to clean" : "") + (tile.review > 0 ? ", \(Format.bytes(tile.review)) to review" : ""))
                 let f = frame(tile)
                 block.setAccessibilityFrameInParentSpace(CGRect(x: f.minX, y: bounds.height - f.maxY, width: f.width, height: f.height))
                 block.press = { [weak self] in self?.act(.select(tile.path)) }

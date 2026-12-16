@@ -7,20 +7,23 @@ struct FilesView: View {
     enum Order { case size, age }
     @Environment(AppModel.self) private var model
     @State private var order = Order.size
-    @State private var minimum: Int64 = 100_000_000
     @State private var preview: URL?
     @State private var hover: String?
 
     private var list: [LargeFile] {
-        let files = model.files.filter { $0.bytes >= minimum }
+        let files = model.files.filter { $0.bytes >= Settings.shared.largeMinimum }
         return order == .size ? files : files.sorted { $0.modified < $1.modified }
     }
 
+    static func title(_ size: Int) -> String { size >= 1_000_000_000 ? "Over 1 GB" : "Over \(size / 1_000_000) MB" }
+
     var body: some View {
+        @Bindable var settings = Settings.shared
+        let picked = model.files.filter { model.fileSelection.contains($0.id) }, shown = Set(list.map(\.id))
         VStack(spacing: 0) {
             Header(title: "Large Files") {
-                Menu { Picker("Minimum size", selection: $minimum.animation(Motion.move)) { Text("Over 100 MB").tag(Int64(100_000_000)); Text("Over 500 MB").tag(Int64(500_000_000)); Text("Over 1 GB").tag(Int64(1_000_000_000)) }.pickerStyle(.inline).labelsHidden() }
-                    label: { Text(minimum == 100_000_000 ? "Over 100 MB" : minimum == 500_000_000 ? "Over 500 MB" : "Over 1 GB") }
+                Menu { Picker("Minimum size", selection: $settings.largeMinimum.animation(Motion.move)) { ForEach(Settings.sizes, id: \.self) { Text(Self.title($0)).tag($0) } }.pickerStyle(.inline).labelsHidden() }
+                    label: { Text(Self.title(settings.largeMinimum)) }
                     .menuStyle(.borderlessButton).fixedSize()
                 Choice(value: $order, options: [(.size, "Largest"), (.age, "Oldest")])
             }
@@ -33,7 +36,8 @@ struct FilesView: View {
             }
             .padding(.bottom, 44) // The list ends behind the middle of the floating bar.
             .overlay(alignment: .bottom) {
-                FloatingBar(bytes: model.files.filter { model.fileSelection.contains($0.id) }.reduce(0) { $0 + $1.bytes }) {
+                FloatingBar(bytes: picked.reduce(0) { $0 + $1.bytes }, count: picked.count, hidden: picked.filter { !shown.contains($0.id) }.count,
+                            show: { withAnimation(Motion.move) { settings.largeMinimum = Settings.sizes[0] } }, clear: { withAnimation(Motion.number) { model.fileSelection = [] } }) {
                     Button("Move to Trash") { model.trashSelectedFiles() }.buttonStyle(PillButton(primary: true)).disabled(model.fileSelection.isEmpty || model.scanning)
                 }
             }
@@ -72,7 +76,7 @@ struct FilesView: View {
                 Button { preview = url } label: { Image(systemName: "eye") }.help("Quick Look").accessibilityLabel("Quick Look \(file.name)")
                 Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: { Image(systemName: "folder") }.help("Show in Finder").accessibilityLabel("Show \(file.name) in Finder")
             }
-            .buttonStyle(.plain).foregroundStyle(.secondary).opacity(hover == file.id ? 1 : 0.35)
+            .buttonStyle(.plain).foregroundStyle(.secondary).opacity(hover == file.id ? 1 : 0.6)
             Text(Format.bytes(file.bytes)).font(.system(size: 14, weight: .semibold)).monospacedDigit().frame(minWidth: 66, alignment: .trailing)
         }
         .padding(.horizontal, 15).frame(height: 62).card(raised: hover == file.id)

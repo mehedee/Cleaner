@@ -6,7 +6,7 @@ struct RootView: View {
 
     var body: some View {
         ZStack {
-            Backdrop()
+            Backdrop(look: Look.now)
             WindowSetup().frame(width: 0, height: 0)
             HStack(spacing: 0) { sidebar; content }
                 .disabled(covered).accessibilityHidden(covered)
@@ -14,6 +14,7 @@ struct RootView: View {
         }
         .ignoresSafeArea()
         .onAppear { model.start() }
+        .onChange(of: model.tab, initial: true) { model.memory.watch(model.tab == .memory) }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.recheckAccess() }
         #if DEMO
         .task { await Demo.play(model) }
@@ -24,31 +25,38 @@ struct RootView: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 3) {
-            ForEach(Tab.allCases) { tab in
-                let on = model.tab == tab
-                Button { model.show(tab) } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: tab.symbol).font(.system(size: 14, weight: .medium)).frame(width: 20)
-                        Text(tab.title).font(.system(size: 14, weight: on ? .semibold : .regular))
-                        Spacer(minLength: 0)
-                    }
-                    .foregroundStyle(on ? .primary : .secondary).padding(.horizontal, 10).frame(height: 36)
-                    .background { if on { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.primary.opacity(0.17)).matchedGeometryEffect(id: "pill", in: pill) } }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
-            }
+            ForEach(Tab.main) { item($0) }
             Spacer()
+            item(.settings)
             VStack(alignment: .leading, spacing: 7) {
                 Capsule().fill(.primary.opacity(0.14)).frame(height: 5).overlay {
-                    Capsule().fill(.primary.opacity(0.85)).scaleEffect(x: CGFloat(model.used) / CGFloat(max(1, model.total)), anchor: .leading)
+                    Capsule().fill(Look.now.accent[0]).scaleEffect(x: CGFloat(model.used) / CGFloat(max(1, model.total)), anchor: .leading)
                 }.clipShape(Capsule()).accessibilityHidden(true)
                 HStack(spacing: 3) { ByteText(model.free); Text("free") }.font(.system(size: 12)).foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 8).padding(.bottom, 4)
+            .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 4)
         }
         .padding(10).padding(.top, 44).frame(width: 190).frame(maxHeight: .infinity)
+        .background(Look.now.sidebar, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .glass(RoundedRectangle(cornerRadius: 18, style: .continuous)).padding([.leading, .vertical], 8)
+    }
+
+    private func item(_ tab: Tab) -> some View {
+        let on = model.tab == tab
+        return Button { model.show(tab) } label: {
+            HStack(spacing: 10) {
+                Image(systemName: tab.symbol).font(.system(size: 14, weight: .medium)).frame(width: 20)
+                Text(tab.title).font(.system(size: 14, weight: on ? .semibold : .regular))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(.primary.opacity(on ? 1 : 0.72)).padding(.horizontal, 10).frame(height: 36)
+            .background { if on {
+                Plate.tab().matchedGeometryEffect(id: "pill", in: pill)
+            } }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+        .help(tab == .settings ? "⌘," : "⌘\((Tab.main.firstIndex(of: tab) ?? 0) + 1)")
     }
 
     private var content: some View {
@@ -59,16 +67,19 @@ struct RootView: View {
 
     @ViewBuilder private var overlay: some View {
         if covered {
-            Color.black.opacity(0.28).contentShape(Rectangle()).onTapGesture { if model.run == nil, model.uninstall?.stage != .working { model.dismiss() } }
+            Color.black.opacity(0.42).contentShape(Rectangle()).onTapGesture { if model.run == nil, model.uninstall?.stage != .working { model.dismiss() } }
                 .transition(.opacity).accessibilityHidden(true)
             Group {
                 if let run = model.run { RunSheet(run: run) }
                 else if model.sheet == .auto { AutoSheet() }
                 else if model.sheet == .confirm { ConfirmSheet() }
                 else if model.sheet == .uninstall, let state = model.uninstall { UninstallSheet(state: state) }
+                else if model.sheet == .system { SystemSheet() }
+                else if model.sheet == .quit { QuitSheet() }
                 else { AccessSheet() }
             }
             .padding(26).frame(width: 460).background(SheetTint()).glass(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .overlay { Plate.rim(26) }
             .transition(Motion.reduced ? .opacity : .opacity.combined(with: .offset(y: 26)))
         }
     }
@@ -76,9 +87,8 @@ struct RootView: View {
 
 /// Keeps text crisp when large numbers sit behind the glass.
 private struct SheetTint: View {
-    @Environment(\.colorScheme) private var scheme
     var body: some View {
-        RoundedRectangle(cornerRadius: 26, style: .continuous).fill(scheme == .dark ? Color(red: 0.08, green: 0.11, blue: 0.16).opacity(0.66) : .white.opacity(0.6))
+        RoundedRectangle(cornerRadius: 26, style: .continuous).fill(Look.now.sheet)
     }
 }
 

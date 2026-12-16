@@ -27,11 +27,13 @@ struct AppsView: View {
     private var list: [AppRecord] {
         let found = query.isEmpty ? model.apps : model.apps.filter { $0.name.localizedCaseInsensitiveContains(query) }
         switch order {
-        case .size: return found.sorted { $0.bytes > $1.bytes }
+        case .size: return found.sorted { total($0) > total($1) }
         case .used: return found.sorted { ($0.lastUsed ?? .distantPast) < ($1.lastUsed ?? .distantPast) }
         case .name: return found
         }
     }
+
+    private func total(_ app: AppRecord) -> Int64 { app.bytes + (model.related[app.path] ?? 0) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -57,7 +59,7 @@ struct AppsView: View {
                 Text(detail(app)).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
-            if app.bytes > 0 { Text(Format.bytes(app.bytes)).font(.system(size: 14, weight: .semibold)).monospacedDigit() } else { ProgressView().controlSize(.mini) }
+            if app.bytes > 0 { Text(Format.bytes(total(app))).font(.system(size: 14, weight: .semibold)).monospacedDigit() } else { ProgressView().controlSize(.mini) }
             Button(app.protection == nil ? "Uninstall…" : "Details…") { model.openUninstall(app) }.buttonStyle(PillButton()).accessibilityLabel("\(app.protection == nil ? "Uninstall" : "Details for") \(app.name)")
         }
         .padding(.horizontal, 15).frame(height: 62).card(raised: hover == app.id)
@@ -67,6 +69,7 @@ struct AppsView: View {
 
     private func detail(_ app: AppRecord) -> String {
         var parts = app.version.isEmpty ? [] : ["Version \(app.version)"]
+        if let extra = model.related[app.path], extra >= 1_000_000 { parts.append("app \(Format.bytes(app.bytes)), its files \(Format.bytes(extra))") }
         if let used = app.lastUsed { parts.append("opened \(used.formatted(.relative(presentation: .named)))") }
         if !app.path.hasPrefix("/Applications/") { parts.append((app.path as NSString).deletingLastPathComponent.replacingOccurrences(of: model.home, with: "~")) }
         return parts.joined(separator: " · ")
@@ -115,7 +118,7 @@ struct UninstallSheet: View {
         }
         switch state.stage {
         case .finder: return "Cleaner was not allowed to move \(app.name). Nothing has changed."
-        case .done: return state.moved ? "Everything else is in the Trash." : "\(app.name) and its files are where they were."
+        case .done: return state.moved ? "Everything else is in the Trash." : state.vanished ? "\(app.name) had already left its folder. Cleaner left its files alone." : "\(app.name) and its files are where they were."
         default: return "Everything goes to the Trash, so you can undo it."
         }
     }
@@ -125,7 +128,7 @@ struct UninstallSheet: View {
     @ViewBuilder private var choices: some View {
         VStack(spacing: 8) {
             mode(true, "Keep my settings and data", "Pick up where you left off if you install it again.")
-            mode(false, "Remove everything", "Also its settings, sign-ins and files in your Library.")
+            mode(false, "Include settings and data", "Also its sign-ins and files in your Library.")
         }
         VStack(spacing: 0) {
             HStack(spacing: 12) {

@@ -22,7 +22,11 @@ struct Pages: NSViewRepresentable {
                 case .clean: CleanView()
                 case .files: FilesView()
                 case .apps: AppsView()
+                case .developer: DeveloperView()
                 case .map: MapView()
+                case .memory: MemoryView()
+                case .activity: ActivityView()
+                case .settings: SettingsView()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

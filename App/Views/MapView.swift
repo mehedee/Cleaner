@@ -33,7 +33,7 @@ struct MapView: View {
     }
 
     private var level: MapLevel {
-        MapLevel(path: model.mapPath, version: model.treeVersion, items: model.items.count, busy: model.busyIDs.count, build: { aspect in MapLevel.tiles(model, model.mapPath, aspect: aspect) })
+        MapLevel(path: model.mapPath, version: model.treeVersion, items: model.items.count, busy: model.busyIDs.count, look: Look.now.id, build: { aspect in MapLevel.tiles(model, model.mapPath, aspect: aspect) })
     }
 
     // MARK: Path, history and search
@@ -63,11 +63,11 @@ struct MapView: View {
                 .onSubmit { if let first = results.first { pick(first.path) } }
                 .onExitCommand { query = ""; searching = false }
                 .overlay(alignment: .topTrailing) { if !results.isEmpty { found.offset(y: 38) } }
-                .task(id: query) {
+                .task(id: "\(model.treeVersion) \(query)") {
                     try? await Task.sleep(for: .milliseconds(160))
                     if Task.isCancelled { return }
-                    let found = await model.mapSearch(query)
-                    if !Task.isCancelled { results = found }
+                    let version = model.treeVersion, found = await model.mapSearch(query)
+                    if !Task.isCancelled, version == model.treeVersion { results = found }
                 }
         }
         .padding(.horizontal, 20).frame(height: 68)
@@ -118,7 +118,10 @@ struct MapView: View {
                     HStack(spacing: 5) {
                         Text("\(Format.bytes(detail.bytes)) · \(percent(detail.share)) of \(detail.parent)").lineLimit(1)
                         if let note = detail.note { Text("· " + note).lineLimit(1) }
-                        else if !detail.clean.isEmpty { Text("· \(Format.bytes(detail.clean.reduce(0) { $0 + $1.bytes })) cleanable").foregroundStyle(Color.mint1).fontWeight(.semibold).lineLimit(1) }
+                        else if !detail.clean.isEmpty { 
+                            let safe = detail.clean.allSatisfy { $0.category.safety == .safe }
+                            Text((safe ? "· ✦ " : "· ◇ ") + Format.bytes(detail.clean.reduce(0) { $0 + $1.bytes }) + (safe ? " safe to clean" : " to review")).foregroundStyle(safe ? Color.mint1 : .amber).fontWeight(.semibold).lineLimit(1)
+                         }
                     }
                     .font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
                 }
@@ -135,7 +138,7 @@ struct MapView: View {
             } else {
                 Text("Click a block for details. Double-click to look inside.").font(.system(size: 13)).foregroundStyle(.secondary)
                 Spacer()
-                HStack(spacing: 5) { Text("✦").foregroundStyle(Color.mint1); Text("Cleaner can free this") }.font(.system(size: 12)).foregroundStyle(.secondary)
+                HStack(spacing: 5) { Text("✦").foregroundStyle(Color.mint1); Text("Safe to clean"); Text("◇").foregroundStyle(Color.amber).padding(.leading, 8); Text("Review first") }.font(.system(size: 12)).foregroundStyle(.secondary)
                 ByteText(model.mapNode(model.mapPath)?.bytes ?? 0).font(.system(size: 14, weight: .semibold)).padding(.leading, 8)
             }
         }

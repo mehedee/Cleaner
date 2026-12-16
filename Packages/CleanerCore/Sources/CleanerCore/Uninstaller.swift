@@ -100,6 +100,18 @@ public struct Uninstaller: Sendable {
         return found.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
+    /// The identifiers of everything installed right now. Quick enough to ask before each move.
+    private func identifiers() -> Set<String> {
+        var found = Set<String>()
+        for folder in appFolders { for entry in list(folder) {
+            let path = folder + "/" + entry
+            for app in entry.hasSuffix(".app") ? [path] : list(path).filter({ $0.hasSuffix(".app") }).map({ path + "/" + $0 }) {
+                if let id = Self.info(app)["CFBundleIdentifier"] as? String { found.insert(id) }
+            }
+        } }
+        return found
+    }
+
     private func read(_ path: String) -> AppRecord? {
         var info = stat()
         guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return nil }
@@ -121,10 +133,11 @@ public struct Uninstaller: Sendable {
     }
 
     /// Parts the app installed outside itself that keep running without it.
-    private func background(of app: AppRecord, _ services: [Service]) -> [String] {
+    /// `place` is where the app is now, which may already be the Trash.
+    private func background(of app: AppRecord, _ services: [Service], at place: String? = nil) -> [String] {
         Array(Set(services.filter { service in
             service.programs.contains { $0.hasPrefix(app.path + "/") } || service.label == app.bundleID || service.label.hasPrefix(app.bundleID + ".")
-        }.map(\.label) + privileged(app) + list(app.path + "/Contents/Library/SystemExtensions").filter { $0.hasSuffix(".systemextension") })).sorted()
+        }.map(\.label) + privileged(place ?? app.path) + list((place ?? app.path) + "/Contents/Library/SystemExtensions").filter { $0.hasSuffix(".systemextension") })).sorted()
     }
 
     private struct Service { let label: String; let programs: [String] }
@@ -140,8 +153,8 @@ public struct Uninstaller: Sendable {
     }
 
     /// Helper tools the app declared and macOS installed for it.
-    private func privileged(_ app: AppRecord) -> [String] {
-        let declared = (Self.info(app.path)["SMPrivilegedExecutables"] as? [String: Any])?.keys.map { $0 } ?? []
+    private func privileged(_ bundle: String) -> [String] {
+        let declared = (Self.info(bundle)["SMPrivilegedExecutables"] as? [String: Any])?.keys.map { $0 } ?? []
         return declared.filter { var s = stat(); return lstat(systemLibrary + "/PrivilegedHelperTools/" + $0, &s) == 0 }
     }
 
@@ -238,7 +251,7 @@ public struct Uninstaller: Sendable {
         guard appFolders.contains(parent) || appFolders.contains(above) && !parent.hasSuffix(".app") else { throw RemovalError.notAllowed }
         guard Self.resolve(parent) == parent else { throw RemovalError.linkedFolder }
         var info = stat()
-        guard lstat(app.path, &info) == 0 else { throw RemovalError.missing }
+        guard lstat(app.path, &info) == 0 else { throw RemovalError.last }
         guard info.st_mode & S_IFMT == S_IFDIR, FileIdentity(inode: UInt64(info.st_ino), device: info.st_dev) == app.identity,
               Self.info(app.path)["CFBundleIdentifier"] as? String == app.bundleID else { throw RemovalError.changed }
         // It may have installed a background service since the list was made.
@@ -250,17 +263,13 @@ public struct Uninstaller: Sendable {
     public static func isRunning(_ app: AppRecord) -> Bool {
         var pids = [pid_t](repeating: 0, count: max(64, Int(proc_listallpids(nil, 0)) + 64))
         let count = Int(proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size)))
-        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
-        return pids.prefix(max(0, count)).contains { pid in
-            let length = pid > 0 ? Int(proc_pidpath(pid, &buffer, UInt32(buffer.count))) : 0
-            return length > 0 && String(decoding: buffer.prefix(length).map(UInt8.init(bitPattern:)), as: UTF8.self).hasPrefix(app.path + "/")
-        }
+        return pids.prefix(max(0, count)).contains { OpenFiles.program($0)?.hasPrefix(app.path + "/") == true }
     }
 
     /// Confirms a move macOS made on our behalf.
     public func confirm(_ app: AppRecord, movedTo path: String) throws -> Remover.Trashed {
         var info = stat()
-        guard lstat(path, &info) == 0 else { throw RemovalError.missing }
+        guard lstat(path, &info) == 0 else { throw RemovalError.last }
         guard FileIdentity(inode: UInt64(info.st_ino), device: info.st_dev) == app.identity else { throw RemovalError.changed }
         return Remover.Trashed(path: app.path, trashPath: path, bytes: app.bytes, inode: app.identity.inode, device: app.identity.device)
     }
@@ -273,18 +282,25 @@ public struct Uninstaller: Sendable {
     }
 
     /// Moves what the user picked, but only once the app is gone and only if a fresh look still links it to the app.
-    /// `others` must be a fresh inventory, and `copies` ask macOS again, so a copy that turned up meanwhile keeps its data.
-    public func moveLeftovers(_ picked: [Leftover], of app: AppRecord, among others: [AppRecord], copies: [String] = [], isRunning: () -> Bool = { false }) -> (moved: [Remover.Trashed], problems: [String]) {
+    /// `others` must be a fresh inventory. `copies` asks macOS again before every single move, so a copy that turned up
+    /// meanwhile keeps its data. `bundle` is where the app is now.
+    public func moveLeftovers(_ picked: [Leftover], of app: AppRecord, among others: [AppRecord], bundle: String? = nil, copies: () -> [String] = { [] }, isRunning: () -> Bool = { false }) -> (moved: [Remover.Trashed], problems: [String]) {
         var moved: [Remover.Trashed] = [], problems: [String] = [], info = stat()
         guard lstat(app.path, &info) != 0, errno == ENOENT else { return ([], ["\(app.name) is still installed"]) }
         let trash = home + "/.Trash/"
-        guard !others.contains(where: { $0.bundleID == app.bundleID }), !copies.contains(where: { $0 != app.path && !$0.hasPrefix(trash) && Self.isFolder($0) }) else { return ([], ["Another copy of \(app.name) uses these files"]) }
+        /// Why nothing more may be moved, or nil.
+        func blocked() -> String? {
+            if identifiers().contains(app.bundleID) || copies().contains(where: { $0 != app.path && !$0.hasPrefix(trash) && Self.isFolder($0) }) { return "Another copy of \(app.name) uses these files" }
+            return background(of: app, services(), at: bundle).isEmpty ? nil : "\(app.name) still has background services installed, so its files stay. Use its own uninstaller"
+        }
+        if others.contains(where: { $0.bundleID == app.bundleID }) { return ([], ["Another copy of \(app.name) uses these files"]) }
         let now = Dictionary(footprint(of: app, among: others, measure: false).items.map { ($0.path, $0.identity) }, uniquingKeysWith: { a, _ in a })
         let remover = Remover(home: home)
         for item in picked {
             // Moving a folder also moves everything in it.
             if picked.contains(where: { item.path.hasPrefix($0.path + "/") }) { continue }
             let name = item.path.replacingOccurrences(of: home, with: "~")
+            if let reason = blocked() { problems.append(reason); break }
             do {
                 guard !isRunning() else { throw RemovalError.inUse }
                 guard now[item.path] == item.identity else { throw RemovalError.changed }
@@ -292,7 +308,7 @@ public struct Uninstaller: Sendable {
                 let parent = try remover.openParent(of: parts)
                 defer { close(parent) }
                 var s = stat()
-                guard fstatat(parent, String(parts.last!), &s, AT_SYMLINK_NOFOLLOW) == 0 else { throw RemovalError.missing }
+                guard fstatat(parent, String(parts.last!), &s, AT_SYMLINK_NOFOLLOW) == 0 else { throw RemovalError.last }
                 guard FileIdentity(inode: UInt64(s.st_ino), device: s.st_dev) == item.identity else { throw RemovalError.changed }
                 moved.append(try Remover.trash(item.path, s, bytes: item.bytes))
             } catch RemovalError.missing { continue }

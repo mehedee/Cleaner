@@ -43,8 +43,13 @@ struct GlassBar: NSViewRepresentable {
         func apply(_ new: GlassBar) {
             let old = model
             model = new
-            for part in new.parts where segments[part.id] == nil {
-                let made = makeSegment(NSColor(part.color), radius: max(4, new.radius - new.inset - 6))
+            for part in new.parts {
+                let color = (NSColor(part.color).usingColorSpace(.displayP3) ?? NSColor(part.color)).cgColor
+                if let made = segments[part.id] {
+                    if made.backgroundColor != color { CATransaction.begin(); CATransaction.setDisableActions(true); made.backgroundColor = color; CATransaction.commit() }
+                    continue
+                }
+                let made = makeSegment(color, radius: max(4, new.radius - new.inset - 6))
                 segments[part.id] = made
                 layer?.insertSublayer(made, above: track)
             }
@@ -56,15 +61,17 @@ struct GlassBar: NSViewRepresentable {
             if old?.scanning != new.scanning { updateSweep() }
         }
 
-        private func makeSegment(_ color: NSColor, radius: CGFloat) -> CALayer {
+        private func makeSegment(_ color: CGColor, radius: CGFloat) -> CALayer {
             let base = CALayer(), shade = CAGradientLayer()
-            base.backgroundColor = (color.usingColorSpace(.displayP3) ?? color).cgColor
+            base.backgroundColor = color
             base.cornerRadius = radius
             base.cornerCurve = .continuous
             base.masksToBounds = true
             base.borderWidth = 0.75
             base.borderColor = NSColor.white.withAlphaComponent(0.24).cgColor
-            shade.colors = [NSColor.white.withAlphaComponent(0.3).cgColor, NSColor.white.withAlphaComponent(0).cgColor, NSColor.black.withAlphaComponent(0.15).cgColor]
+            // Polished: a clear highlight that ends at the middle, then a soft shadow.
+            shade.colors = [0.36, 0.12, 0.0].map { NSColor.white.withAlphaComponent($0).cgColor } + [0.0, 0.22].map { NSColor.black.withAlphaComponent($0).cgColor }
+            shade.locations = [0, 0.48, 0.5, 0.52, 1]
             shade.frame = CGRect(x: 0, y: 0, width: 4000, height: 100)
             base.addSublayer(shade)
             return base

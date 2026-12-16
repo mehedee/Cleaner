@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import Testing
+import os
 @testable import CleanerCore
 
 extension Sandbox {
@@ -257,7 +258,8 @@ extension Sandbox {
         try box.file("session/database.lock"); try box.file("blocks/blocks.js"); try box.file("closed/a"); chmod(box.home + "/closed/a", 0)
         try box.file("twin/a"); #expect(link(box.home + "/twin/a", box.home + "/elsewhere") == 0)
         #expect(Catalog.isAbandoned(box.home, "blocks", now: later))
-        for name in ["session", "closed", "twin"] { #expect(!Catalog.isAbandoned(box.home, name, now: later), "\(name)") }
+        try box.file("lockfile"); try box.file("chat/lockfile-v2"); try box.file("db/data.lock.1")
+        for name in ["session", "closed", "twin", "lockfile", "chat", "db"] { #expect(!Catalog.isAbandoned(box.home, name, now: later), "\(name)") }
     }
 
     @Test func aReplacementIsNotDeleted() throws {
@@ -291,10 +293,103 @@ extension Sandbox {
         // Moved to a backup folder, not the Trash: nothing is found, and the copy keeps its settings.
         try FileManager.default.moveItem(atPath: apps[0].path, toPath: box.home + "/Backup.app")
         #expect(box.uninstaller.findInTrash(apps[0]) == nil)
-        let result = box.uninstaller.moveLeftovers(items, of: apps[0], among: [], copies: [box.home + "/Backup.app"])
+        let result = box.uninstaller.moveLeftovers(items, of: apps[0], among: [], copies: { [box.home + "/Backup.app"] })
         #expect(result.moved.isEmpty && box.exists("Library/Preferences/com.acme.tool.plist"))
+        // Moved by hand, with the background service still installed.
+        let late = box.uninstaller.moveLeftovers(items, of: apps[0], among: [])
+        #expect(late.moved.isEmpty && late.problems.count == 1 && box.exists("Library/Preferences/com.acme.tool.plist"))
         try FileManager.default.createDirectory(atPath: box.home + "/.Trash", withIntermediateDirectories: true)
         try FileManager.default.moveItem(atPath: box.home + "/Backup.app", toPath: box.home + "/.Trash/Tool 2.app")
         #expect(box.uninstaller.findInTrash(apps[0])?.trashPath == box.home + "/.Trash/Tool 2.app")
     }
+
+    /// A second copy that appears halfway stops the rest.
+    @Test func everyMoveChecksForCopies() throws {
+        let box = try Sandbox()
+        try box.app("Applications/Tool.app", id: "com.acme.tool")
+        try box.file("Library/Preferences/com.acme.tool.plist"); try box.file("Library/Application Support/com.acme.tool/a")
+        let apps = box.uninstaller.apps(), items = box.uninstaller.footprint(of: apps[0], among: apps).items
+        #expect(items.count == 2)
+        try FileManager.default.moveItem(atPath: apps[0].path, toPath: box.home + "/gone.app")
+        try box.app("Elsewhere/Tool.app", id: "com.acme.tool")
+        var asked = 0
+        let result = box.uninstaller.moveLeftovers(items, of: apps[0], among: [], copies: { asked += 1; return [box.home + "/Elsewhere/Tool.app"] })
+        #expect(asked == 1 && result.moved.isEmpty && result.problems.count == 1)
+        try box.app("Applications/Tool 2.app", id: "com.acme.tool")
+        #expect(box.uninstaller.moveLeftovers(items, of: apps[0], among: []).moved.isEmpty)
+        #expect(box.exists("Library/Preferences/com.acme.tool.plist") && box.exists("Library/Application Support/com.acme.tool/a"))
+    }
+
+    /// Nothing was there when the list was made, so whatever is there now was never approved.
+    @Test func somethingNeverSeenIsNotDeleted() throws {
+        let box = try Sandbox()
+        try box.file("app/package.json")
+        let unseen = box.item(.nodeModules, "app/node_modules")
+        try box.file("app/node_modules/mine")
+        #expect(throws: RemovalError.changed) { try Remover(home: box.home).remove(unseen) }
+        #expect(box.exists("app/node_modules/mine"))
+    }
+
+    /// Swaps the item at the last moment, between the check and the deletion.
+    @Test func aLateSwapIsNotDeleted() throws {
+        for folder in [false, true] {
+            let box = try Sandbox(), path = folder ? ".Trash/old/a" : ".Trash/old"
+            try box.file(path)
+            let item = box.item(.trash, ".Trash/old"), home = box.home, once = OSAllocatedUnfairLock(initialState: false)
+            let swap: @Sendable () -> Bool = {
+                if once.withLock({ let done = $0; $0 = true; return !done }) {
+                    rename(home + "/.Trash/old", home + "/kept")
+                    if folder { mkdir(home + "/.Trash/old", 0o755) }
+                    FileManager.default.createFile(atPath: home + "/" + path, contents: Data("new".utf8))
+                }
+                return false
+            }
+            #expect(throws: RemovalError.changed) { try Remover(home: box.home).remove(item, stop: swap) }
+            #expect(box.exists(path) && box.exists("kept"))
+        }
+    }
+
+    @Test func aLockedFolderIsNotMissing() throws {
+        let box = try Sandbox()
+        let path = try box.file("Holder/in/a.txt"), seen = try Remover(home: box.home).checkOwn(path)
+        chmod(box.home + "/Holder/in", 0o400); defer { chmod(box.home + "/Holder/in", 0o700) }
+        do { _ = try Remover(home: box.home).trashOwn(path, expecting: seen, bytes: 1); Issue.record("moved") }
+        catch { #expect((error as? RemovalError)?.canRetry == true, "\(error)") }
+    }
+}
+
+@Suite struct DeveloperTests {
+    @Test func findsBuildOutputByItsProject() throws {
+        let box = try Sandbox()
+        try box.file("rust/Cargo.toml"); try box.file("rust/target/debug/a", 6_000_000)
+        try box.file("photos/target/a", 6_000_000)
+        try box.file("py/.venv/pyvenv.cfg"); try box.file("py/.venv/lib/a", 6_000_000)
+        try box.file("web/package.json"); try box.file("web/node_modules/a/vendor/b", 6_000_000)
+        try box.file("app/Package.swift"); try box.file("app/.build/a", 6_000_000)
+        let items = DevCatalog.projects(box.scan().artifacts)
+        #expect(Set(items.map(\.kind)) == [.rust, .python, .modules, .swift] && items.count == 4)
+    }
+
+    @Test func listsToolStorage() throws {
+        let box = try Sandbox()
+        try box.file("Library/Developer/Xcode/Archives/2026-01-02/App.xcarchive/a"); try box.file(".ollama/models/a"); try box.file(".nvm/versions/node/v22.1.0/a")
+        try box.file("Library/Containers/com.docker.docker/Data/a")
+        #expect(DevCatalog.tools(home: box.home, fullAccess: false).map(\.name) == ["App", "Ollama models", "Node 22.1.0"])
+        #expect(DevCatalog.tools(home: box.home, fullAccess: true).contains { $0.name == "Docker" })
+    }
+}
+
+@Suite struct MemoryTests {
+    @Test func addsUp() throws {
+        let now = try #require(MemorySample.now())
+        #expect(now.total > 0 && now.app + now.wired + now.compressed + now.cached + now.free <= now.total + now.total / 10 && (0...1).contains(now.available))
+    }
+
+    @Test func groupsHelpersWithTheirApp() {
+        let paths: [pid_t: String] = [1: "/Applications/A.app/Contents/MacOS/A", 2: "/Applications/A.app/Contents/Frameworks/H.app/Contents/MacOS/H", 3: "/usr/local/bin/node", 4: "/usr/sbin/tool"]
+        let groups = MemoryUse.group([.init(pid: 1, owner: 1, path: paths[1]!, bytes: 5), .init(pid: 2, owner: 2, path: paths[2]!, bytes: 7), .init(pid: 3, owner: 1, path: paths[3]!, bytes: 9), .init(pid: 4, owner: 4, path: paths[4]!, bytes: 2)], paths)
+        #expect(groups.map(\.name) == ["A", "tool"] && groups[0].bytes == 21 && groups[0].count == 3 && groups[0].parts.map(\.name) == ["node", "H", "A"] && !groups[1].isApp)
+    }
+
+    @Test func measuresThisProcess() { #expect(MemoryUse.read().groups.contains { $0.pids.contains(getpid()) && $0.bytes > 0 }) }
 }

@@ -15,8 +15,9 @@ struct CleanerApp: App {
         .defaultSize(width: 980, height: 680)
         .commands {
             CommandGroup(replacing: .newItem) {}
+            CommandGroup(replacing: .appSettings) { Button("Settings…") { model.show(.settings) }.keyboardShortcut(",") }
             CommandMenu("View Section") {
-                ForEach(Array(Tab.allCases.enumerated()), id: \.element) { index, tab in
+                ForEach(Array(Tab.main.enumerated()), id: \.element) { index, tab in
                     Button(tab.title) { model.show(tab) }
                         .keyboardShortcut(KeyEquivalent(Character(String(index + 1))))
                 }
@@ -24,7 +25,7 @@ struct CleanerApp: App {
             CommandMenu("Clean") {
                 Button(model.scanning ? "Stop Scan" : "Rescan") { model.toggleScan() }.keyboardShortcut("r").disabled(model.run != nil)
                 Button("Auto Clean…") { model.openAutoClean() }.keyboardShortcut("k").disabled(!model.canAutoClean)
-                Button("Undo Last Move to Trash") { model.undoTrash() }.disabled(model.moves.isEmpty || model.run != nil || model.sheet != nil || model.scanning)
+                Button("Undo Last Move to Trash") { model.undoTrash() }.keyboardShortcut("z", modifiers: [.command, .shift]).disabled(model.moves.isEmpty || model.run != nil || model.sheet != nil || model.scanning)
                 Divider()
                 Button("Full Disk Access…") { model.present(.access) }
             }
@@ -33,5 +34,6 @@ struct CleanerApp: App {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) { Settings.shared.begin() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }

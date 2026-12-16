@@ -13,6 +13,8 @@ struct UninstallRun {
     var quitting = false
     var problems: [String] = []
     var moved = false
+    /// True when the app itself had already left its folder.
+    var vanished = false
     var chosen: [Leftover] { footprint?.items.filter { picked.contains($0.id) } ?? [] }
     /// A folder and a folder inside it are counted once.
     var bytes: Int64 { let list = chosen; return app.bytes + list.filter { item in !list.contains { item.path.hasPrefix($0.path + "/") } }.reduce(0) { $0 + $1.bytes } }
@@ -24,17 +26,33 @@ extension AppModel {
     }
 
     func loadApps() {
-        guard !loadingApps else { return }
         loadingApps = true; appsLoaded = true
-        let home = home, old = Dictionary(apps.map { ($0.path, $0.bytes) }, uniquingKeysWith: { a, _ in a })
+        appsRun += 1
+        let run = appsRun, home = home, old = Dictionary(apps.map { ($0.path, $0.bytes) }, uniquingKeysWith: { a, _ in a })
+        let hidden = Catalog(home: home, fullAccess: fullAccess).protectedFolders
+        func inMap(_ path: String) -> Int64? { mapComponents(path).flatMap { mapNode($0)?.bytes } }
         Task {
             var found = await Self.background { Self.inventory(home) }
-            for i in found.indices { found[i].bytes = mapComponents(found[i].path).flatMap { mapNode($0)?.bytes } ?? old[found[i].path] ?? 0 }
+            guard run == appsRun else { return }
+            for i in found.indices { found[i].bytes = inMap(found[i].path) ?? old[found[i].path] ?? 0 }
             FrameRate.boost()
             withAnimation(Motion.move) { apps = found }
-            for app in found where app.bytes == 0 {
-                let bytes = await Self.background { DiskScanner.measure(app.path) }
-                if let i = apps.firstIndex(where: { $0.path == app.path }) { apps[i].bytes = bytes }
+            // What each app keeps elsewhere. Most sizes are already in the map; the rest are measured in one go.
+            let all = found
+            let prints = await Self.background { all.filter { $0.protection == nil }.map { ($0.path, Uninstaller(home: home).footprint(of: $0, among: all, measure: false).items.filter(\.certain).map(\.path)) } }
+            guard run == appsRun else { return }
+            var sizes: [String: Int64] = [:], unknown = found.filter { $0.bytes == 0 }.map(\.path)
+            for (_, paths) in prints { for path in paths {
+                // Looking into these without access would make macOS ask about every app.
+                if hidden.contains(where: { path.hasPrefix($0 + "/") }) { continue }
+                if let bytes = inMap(path) { sizes[path] = bytes } else { unknown.append(path) }
+            } }
+            let missing = unknown
+            for (path, bytes) in await Self.background({ missing.map { ($0, DiskScanner.measure($0)) } }) { sizes[path] = bytes }
+            guard run == appsRun else { return }
+            withAnimation(Motion.move) {
+                for i in apps.indices where apps[i].bytes == 0 { apps[i].bytes = sizes[apps[i].path] ?? 0 }
+                related = Dictionary(prints.map { path, paths in (path, paths.filter { p in !paths.contains { p.hasPrefix($0 + "/") } }.reduce(0) { $0 + (sizes[$1] ?? 0) }) }, uniquingKeysWith: { a, _ in a })
             }
             loadingApps = false
         }
@@ -118,7 +136,7 @@ extension AppModel {
             // The app goes first. If that fails, its settings and data are not touched.
             if byHand, !FileManager.default.fileExists(atPath: app.path) {
                 guard let found = await Self.background({ tool.findInTrash(app) }) else {
-                    withAnimation(Motion.move) { uninstall?.problems = ["\(app.name) left its folder, but it is not in your Trash, so Cleaner left its settings and data alone."]; uninstall?.stage = .done }
+                    withAnimation(Motion.move) { uninstall?.problems = ["\(app.name) left its folder, but it is not in your Trash, so Cleaner left its settings and data alone."]; uninstall?.vanished = true; uninstall?.stage = .done }
                     loadApps()
                     return
                 }
@@ -132,15 +150,17 @@ extension AppModel {
                     withAnimation(Motion.move) { uninstall?.stage = .finder }
                     return
                 case .failure(let error):
+                    uninstall?.vanished = (error as? RemovalError) == .missing
                     withAnimation(Motion.move) { uninstall?.problems = ["\(app.name) was not moved. \(error.localizedDescription)"]; uninstall?.stage = .done }
                     return
                 }
             }
+            let place = moved[0].trashPath
             let rest = picked.isEmpty ? ([], []) : await Self.background {
-                tool.moveLeftovers(picked, of: app, among: Self.inventory(home), copies: NSWorkspace.shared.urlsForApplications(withBundleIdentifier: app.bundleID).map(\.path)) { Uninstaller.isRunning(app) || NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == app.bundleID } }
+                tool.moveLeftovers(picked, of: app, among: Self.inventory(home), bundle: place, copies: { NSWorkspace.shared.urlsForApplications(withBundleIdentifier: app.bundleID).map(\.path) }) { Uninstaller.isRunning(app) || NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == app.bundleID } }
             }
             moved += rest.0
-            record(moved)
+            record(moved, title: rest.0.isEmpty ? app.name : "\(app.name) and \(rest.0.count) related \(rest.0.count == 1 ? "item" : "items")", skipped: rest.1)
             withAnimation(Motion.move) { apps.removeAll { $0.path == app.path } }
             loadApps()
             if rest.1.isEmpty {

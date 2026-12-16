@@ -32,3 +32,14 @@ if CommandLine.arguments.contains("--apps") {
         for note in found.notes { print("    note: \(note)") }
     }
 }
+
+if CommandLine.arguments.contains("--system") {
+    for part in SystemSpace.read().parts { print(part.name, part.bytes / 1_000_000, "MB") }
+    let m = MemorySample.now()!, gb = { (v: Int64) in String(format: "%.2f", Double(v) / 1_073_741_824) }
+    print("memory", gb(m.total), "app", gb(m.app), "wired", gb(m.wired), "compressed", gb(m.compressed), "cached", gb(m.cached), "free", gb(m.free), "swap", gb(m.swapUsed), m.pressure, m.available)
+    let start = Date(), use = MemoryUse.read()
+    print("groups", use.groups.count, "hidden", use.hidden, "ms", Int(Date().timeIntervalSince(start) * 1000))
+    for group in use.groups.prefix(12) { print(" ", group.name, gb(group.bytes), group.count, group.isApp) }
+    for item in DevCatalog.projects(result.artifacts).prefix(40) { print(item.kind, item.bytes / 1_000_000, "MB") }
+    for item in DevCatalog.tools(home: path, fullAccess: false) { print(item.kind, item.name, DiskScanner.measure(item.path) / 1_000_000, "MB") }
+}

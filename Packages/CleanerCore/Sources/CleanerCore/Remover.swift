@@ -17,6 +17,10 @@ public enum RemovalError: Error, Equatable, LocalizedError {
         case .system(let code): String(cString: strerror(code))
         }
     }
+    /// The reason the last system call failed. Only a name that is truly not there counts as gone.
+    static var last: RemovalError { errno == ENOENT ? .missing : .system(errno) }
+    /// True when trying the same thing again could still work.
+    public var canRetry: Bool { switch self { case .missing, .changed, .notAllowed: false; default: true } }
 }
 
 /// The only code in the app that deletes anything. It re-checks every path when it runs and refuses anything outside the list below.
@@ -42,7 +46,7 @@ public struct Remover: Sendable {
             let name = String(item.path.dropFirst(temp.count + 1))
             guard temp.hasPrefix("/"), temp.count > 1, item.category == .temporary, item.removal == .delete, !name.contains("/") else { throw RemovalError.notAllowed }
             var s = stat()
-            guard lstat(item.path, &s) == 0 else { throw RemovalError.missing }
+            guard lstat(item.path, &s) == 0 else { throw RemovalError.last }
             guard Catalog.isAbandoned(temp, name), !(OpenFiles.names(in: temp)?.contains(name) ?? true) else { throw RemovalError.inUse }
             return
         }
@@ -90,10 +94,12 @@ public struct Remover: Sendable {
     public func remove(_ item: CleanItem, stop: @escaping @Sendable () -> Bool = { false }) throws -> Outcome {
         try validate(item)
         if case .simulator(let udid) = item.removal {
+            var s = stat()
+            guard lstat(item.path, &s) == 0 else { throw RemovalError.last }
+            guard let shown = item.identity, shown == FileIdentity(s) else { throw RemovalError.changed }
             let size = DiskScanner.measure(item.path)
             try Self.runSimctl(["delete", udid])
-            var s = stat()
-            guard lstat(item.path, &s) != 0 else { throw RemovalError.tool("Xcode could not delete this simulator") }
+            guard lstat(item.path, &s) != 0, errno == ENOENT else { throw RemovalError.tool("Xcode could not delete this simulator") }
             return Outcome(bytes: size, complete: true)
         }
         let parts: [Substring], parent: Int32
@@ -108,14 +114,14 @@ public struct Remover: Sendable {
         defer { close(parent) }
         var info = stat()
         let name = String(parts.last!)
-        guard fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw RemovalError.missing }
+        guard fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw RemovalError.last }
         // A disk attached at this very spot is not part of the cache.
         var above = stat()
         guard fstat(parent, &above) == 0, info.st_dev == above.st_dev else { throw RemovalError.otherVolume }
         // Caches get rebuilt in place all the time. Anything that needs a decision must still be what was shown.
-        if item.category.safety != .safe, let shown = item.identity, shown != FileIdentity(info) { throw RemovalError.changed }
+        if item.category.safety != .safe { guard let shown = item.identity, shown == FileIdentity(info) else { throw RemovalError.changed } }
         var run = Run(device: above.st_dev, stop: stop)
-        run.erase(parent, name, info)
+        if info.st_mode & S_IFMT == S_IFDIR { run.erase(parent, name, info) } else if !stop() { try run.eraseFile(parent, name, info) }
         if let error = run.firstError, run.bytes == 0 { throw error }
         return Outcome(bytes: run.bytes, complete: run.firstError == nil && !stop())
     }
@@ -154,6 +160,24 @@ public struct Remover: Sendable {
 
         init(device: dev_t, stop: @escaping @Sendable () -> Bool) { self.device = device; self.stop = stop }
 
+        /// A file cannot be held open while its name is removed, so it first gets a private name, which is checked before anything is lost.
+        mutating func eraseFile(_ parent: Int32, _ name: String, _ info: stat) throws {
+            let staged = ".cleaner-" + UUID().uuidString
+            guard renameatx_np(parent, name, parent, staged, UInt32(RENAME_EXCL)) == 0 else { throw RemovalError.last }
+            var now = stat()
+            guard fstatat(parent, staged, &now, AT_SYMLINK_NOFOLLOW) == 0, FileIdentity(now) == FileIdentity(info) else {
+                _ = renameatx_np(parent, staged, parent, name, UInt32(RENAME_EXCL))
+                throw RemovalError.changed
+            }
+            guard unlinkat(parent, staged, 0) == 0 else {
+                let code = errno
+                _ = renameatx_np(parent, staged, parent, name, UInt32(RENAME_EXCL))
+                throw RemovalError.system(code)
+            }
+            if info.st_nlink <= 1 { bytes += Int64(info.st_blocks) * 512 }
+        }
+
+        /// Everything below an opened folder is reached through that folder, so a folder swapped in under the same name is never entered.
         mutating func erase(_ parent: Int32, _ name: String, _ info: stat) {
             if stop() { return }
             guard info.st_dev == device else { note(.otherVolume); return }
@@ -167,6 +191,8 @@ public struct Remover: Sendable {
                 fd = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
             }
             guard fd >= 0 else { note(.system(errno)); return }
+            var opened = stat()
+            guard fstat(fd, &opened) == 0, FileIdentity(opened) == FileIdentity(info) else { close(fd); note(.changed); return }
             if info.st_mode & S_IWUSR == 0 { fchmod(fd, 0o700) } // read-only folders, such as Go modules
             guard let dir = fdopendir(fd) else { close(fd); return }
             var names: [String] = []
@@ -237,7 +263,7 @@ public struct Remover: Sendable {
         let parent = try openParent(of: parts)
         defer { close(parent) }
         var info = stat()
-        guard fstatat(parent, String(parts.last!), &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw RemovalError.missing }
+        guard fstatat(parent, String(parts.last!), &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw RemovalError.last }
         return info
     }
 
@@ -290,13 +316,13 @@ public struct Remover: Sendable {
             if error.code == NSFileWriteNoPermissionError || error.code == NSFileReadNoPermissionError || code == Int(EACCES) || code == Int(EPERM) { throw RemovalError.needsFinder }
             throw RemovalError.tool(error.localizedDescription)
         }
-        guard let moved = destination?.path else { throw RemovalError.missing }
+        guard let moved = destination?.path else { throw RemovalError.tool("macOS did not say where it went. Look in the Trash") }
         return try confirm(path, moved, info, bytes: bytes)
     }
 
     static func confirm(_ path: String, _ moved: String, _ info: stat, bytes: Int64) throws -> Trashed {
         var now = stat()
-        guard lstat(moved, &now) == 0 else { throw RemovalError.missing }
+        guard lstat(moved, &now) == 0 else { throw RemovalError.last }
         guard now.st_ino == info.st_ino, now.st_dev == info.st_dev else {
             _ = renamex_np(moved, path, UInt32(RENAME_EXCL))
             throw RemovalError.changed
@@ -307,7 +333,7 @@ public struct Remover: Sendable {
     /// Puts a trashed item back. Fails rather than overwriting something new at the old location.
     public func restore(_ trashed: Trashed) throws {
         var now = stat()
-        guard lstat(trashed.trashPath, &now) == 0 else { throw RemovalError.missing }
+        guard lstat(trashed.trashPath, &now) == 0 else { throw RemovalError.last }
         guard UInt64(now.st_ino) == trashed.inode, now.st_dev == trashed.device else { throw RemovalError.changed }
         guard renamex_np(trashed.trashPath, trashed.path, UInt32(RENAME_EXCL)) == 0 else { throw RemovalError.system(errno) }
     }
