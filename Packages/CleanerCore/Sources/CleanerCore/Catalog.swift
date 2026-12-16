@@ -4,7 +4,7 @@ import Foundation
 public enum Safety: String, Sendable { case safe, review, locked }
 
 public enum CategoryID: String, CaseIterable, Sendable, Identifiable {
-    case appCaches, xcode, packages, logs, editors, simulators, nodeModules, trash, docker
+    case appCaches, xcode, packages, logs, editors, simulators, nodeModules, temporary, trash, docker
     public var id: String { rawValue }
 
     public var title: String {
@@ -16,6 +16,7 @@ public enum CategoryID: String, CaseIterable, Sendable, Identifiable {
         case .editors: "Editor caches"
         case .simulators: "Simulators and devices"
         case .nodeModules: "Unused node_modules"
+        case .temporary: "Temporary files"
         case .trash: "Trash"
         case .docker: "Docker"
         }
@@ -26,10 +27,11 @@ public enum CategoryID: String, CaseIterable, Sendable, Identifiable {
         case .appCaches: "Temporary files. Apps rebuild them when needed."
         case .xcode: "Your next build will take longer, once."
         case .packages: "Downloaded again on the next install."
-        case .logs: "Old activity and crash logs."
+        case .logs: "You may still need these to look into a problem."
         case .editors: "May include your editor's local edit history."
         case .simulators: "Simulator apps and their data will be lost."
-        case .nodeModules: "In projects not touched for 90 days."
+        case .nodeModules: "In projects you have not touched for a while."
+        case .temporary: "Not used for a day, plus downloads kept by command-line tools."
         case .trash: "Emptying is permanent."
         case .docker: "May hold databases. Clean it from Docker itself."
         }
@@ -37,8 +39,8 @@ public enum CategoryID: String, CaseIterable, Sendable, Identifiable {
 
     public var safety: Safety {
         switch self {
-        case .appCaches, .xcode, .packages, .logs: .safe
-        case .editors, .simulators, .nodeModules, .trash: .review
+        case .appCaches, .xcode, .packages: .safe
+        case .logs, .editors, .simulators, .nodeModules, .temporary, .trash: .review
         case .docker: .locked
         }
     }
@@ -60,8 +62,11 @@ public struct CleanItem: Identifiable, Hashable, Sendable {
     /// Bundle identifiers of apps that use this data.
     public let owners: [String]
     public var id: String { path }
+    /// What was at `path` when it was found, so something that took its place later is never removed instead.
+    let identity: FileIdentity?
 
     public init(category: CategoryID, name: String, path: String, bytes: Int64 = 0, removal: Removal = .delete, owners: [String] = []) {
+        identity = FileIdentity(of: path)
         self.category = category; self.name = name; self.path = path; self.bytes = bytes; self.removal = removal; self.owners = owners
     }
 }
@@ -72,7 +77,39 @@ public struct Catalog: Sendable {
     /// False when macOS would interrupt with a permission prompt for protected folders.
     public let fullAccess: Bool
 
-    public init(home: String, fullAccess: Bool) { self.home = home; self.fullAccess = fullAccess }
+    /// The per-user temporary folder, fully resolved. Nil leaves it out.
+    public let temp: String?
+
+    public init(home: String, fullAccess: Bool, temp: String? = nil) { self.home = home; self.fullAccess = fullAccess; self.temp = temp }
+
+    /// The per-user temporary folder macOS assigned to this account.
+    public static func systemTemp() -> String? {
+        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+        guard confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, buffer.count) > 0, let real = realpath(buffer, nil) else { return nil }
+        defer { free(real) }
+        let path = String(cString: real)
+        return path.hasPrefix("/private/var/folders/") && path.hasSuffix("/T") ? path : nil
+    }
+
+    /// Apps built on Chromium, with their data folder and the apps that use it. The folder name alone proves nothing
+    /// ("Cache" could be someone's saved game), so only these exact folders are searched for caches.
+    static let chromium: [String: [String]] = [
+        "Slack": ["com.tinyspeck.slackmacgap"], "Code": ["com.microsoft.VSCode"], "Code - Insiders": ["com.microsoft.VSCodeInsiders"],
+        "VSCodium": ["com.vscodium"], "Cursor": ["com.todesktop.230313mzl4w4u92"], "Antigravity": ["com.google.antigravity"],
+        "Postman": ["com.postmanlabs.mac"], "Insomnia": ["com.insomnia.app"], "Signal": ["org.whispersystems.signal-desktop"],
+        "MongoDB Compass": ["com.mongodb.compass"], "obsidian": ["md.obsidian"], "draw.io": ["com.jgraph.drawio.desktop"],
+        "Claude": ["com.anthropic.claudefordesktop"], "Codex": ["com.openai.codex"], "t3code-v2": ["com.t3tools.t3code"],
+        "tabby": ["org.tabby"], "discord": ["com.hnc.Discord"], "Notion": ["notion.id"],
+        "another-redis-desktop-manager": ["me.qii404.another-redis-desktop-manager"],
+        "Docker Desktop": ["com.docker.docker", "com.electron.dockerdesktop"],
+    ]
+    static let chromiumCaches: Set<String> = ["Cache", "Code Cache", "GPUCache", "CachedData", "CachedExtensionVSIXs"]
+    /// Folders in `~/.cache` whose tools download their contents again. Others may hold sign-ins, so they are not offered.
+    static let toolCaches: [(String, String)] = [
+        ("Codex runtimes", ".cache/codex-runtimes"), ("Node", ".cache/node"), ("yt-dlp", ".cache/yt-dlp"), ("Puppeteer browsers", ".cache/puppeteer"),
+        ("pre-commit", ".cache/pre-commit"), ("pip", ".cache/pip"), ("Hugging Face models", ".cache/huggingface/hub"), ("PyTorch", ".cache/torch"),
+        ("Selenium", ".cache/selenium"), ("Yarn", ".cache/yarn"), ("pnpm", ".cache/pnpm"), ("Zed", ".cache/zed"), ("gitstatus", ".cache/gitstatus"),
+    ]
 
     static let packageCaches: [(String, String)] = [
         ("Homebrew", "Library/Caches/Homebrew"), ("npm", ".npm/_cacache"), ("Yarn", "Library/Caches/Yarn"),
@@ -130,6 +167,20 @@ public struct Catalog: Sendable {
             items.append(CleanItem(category: .appCaches, name: Self.readable(entry), path: home + "/" + relative,
                                    owners: Self.owners[entry] ?? (entry.contains(".") ? [entry] : [])))
         }
+        for (folder, owners) in Self.chromium.sorted(by: { $0.key < $1.key }) {
+            for cache in list("Library/Application Support/" + folder) where Self.chromiumCaches.contains(cache) {
+                items.append(CleanItem(category: .appCaches, name: "\(folder), \(cache)", path: "\(home)/Library/Application Support/\(folder)/\(cache)", owners: owners))
+            }
+        }
+        for (name, path) in Self.toolCaches where exists(path) {
+            items.append(CleanItem(category: .temporary, name: name, path: home + "/" + path))
+        }
+        if let temp {
+            let open = OpenFiles.names(in: temp), entries = open == nil ? [] : (try? FileManager.default.contentsOfDirectory(atPath: temp)) ?? []
+            for entry in entries.sorted() where open?.contains(entry) == false && Self.isAbandoned(temp, entry) {
+                items.append(CleanItem(category: .temporary, name: entry, path: temp + "/" + entry))
+            }
+        }
         for entry in list("Library/Developer/Xcode/DerivedData") where !entry.hasPrefix(".") {
             // "MyApp-abcdefghijklmnopqrstuvwxyzab" reads better without its hash.
             let parts = entry.split(separator: "-")
@@ -161,6 +212,38 @@ public struct Catalog: Sendable {
             if exists(docker) { items.append(CleanItem(category: .docker, name: "Docker storage", path: home + "/" + docker, removal: .none)) }
         }
         return items
+    }
+
+    /// True when nothing inside a temporary item was read or changed for a day. Anything unreadable, or that another
+    /// program may be waiting on (sockets, pipes, locks), counts as in use.
+    static func isAbandoned(_ temp: String, _ entry: String, now: Date = .now) -> Bool {
+        let lower = entry.lowercased()
+        guard !entry.isEmpty, entry != ".", entry != "..", !entry.contains("/"), !lower.hasPrefix("com.apple."), !lower.hasPrefix(".com.apple."),
+              lower != "temporaryitems", entry != ".LINKS" else { return false }
+        let cutoff = Int(now.timeIntervalSince1970) - 86_400
+        var paths: [UnsafeMutablePointer<CChar>?] = [strdup(temp + "/" + entry), nil]
+        defer { free(paths[0]) }
+        guard let walk = fts_open(&paths, FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, nil) else { return false }
+        defer { fts_close(walk) }
+        errno = 0
+        while let node = fts_read(walk) {
+            defer { errno = 0 }
+            switch Int32(node.pointee.fts_info) {
+            case FTS_DP: continue
+            case FTS_DNR, FTS_ERR, FTS_NS, FTS_DC: return false
+            case FTS_D, FTS_F, FTS_SL, FTS_SLNONE: break
+            default: return false
+            }
+            guard let s = node.pointee.fts_statp?.pointee, s.st_uid == getuid() else { return false }
+            let file = Int32(node.pointee.fts_info) == FTS_F, name = (String(cString: node.pointee.fts_path) as NSString).lastPathComponent.lowercased()
+            if name.hasSuffix("lock") || name.contains("lockfile") || name.contains(".lock") || name.hasSuffix(".lck") || name.hasSuffix(".pid") { return false }
+            // A second name elsewhere means something else may be using the same file.
+            if file, s.st_nlink > 1 || access(node.pointee.fts_accpath, R_OK) != 0 { return false }
+            // Listing a folder updates its read time, so only files count for that.
+            let read = file ? s.st_atimespec.tv_sec : 0
+            if max(s.st_mtimespec.tv_sec, s.st_ctimespec.tv_sec, read) > cutoff { return false }
+        }
+        return errno == 0
     }
 
     static let appleNames: Set<String> = [

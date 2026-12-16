@@ -23,12 +23,20 @@ struct Choice<T: Hashable>: View {
 
 /// Glass bar that floats over the bottom of a list.
 struct FloatingBar<Action: View>: View {
-    let bytes: Int64
+    let bytes: Int64, count: Int
+    /// Ticked items the current filter does not show.
+    var hidden = 0
+    var show: () -> Void = {}
+    let clear: () -> Void
     @ViewBuilder let action: Action
     var body: some View {
-        HStack(spacing: 6) {
-            ByteText(bytes).font(.system(size: 18, weight: .bold)); Text("selected").foregroundStyle(.secondary)
-            Spacer(); action
+        HStack(spacing: 8) {
+            if count > 0 { ByteText(bytes).font(.system(size: 18, weight: .bold)) }
+            Text(count == 0 ? "Nothing selected" : "\(count) selected").foregroundStyle(.secondary).monospacedDigit()
+            if hidden > 0 { Button("\(hidden) not shown") { show() }.buttonStyle(.plain).foregroundStyle(Color.amber).help("Show every selected item") }
+            Spacer()
+            if count > 0 { Button("Clear") { clear() }.buttonStyle(.plain).foregroundStyle(.secondary).padding(.trailing, 8) }
+            action
         }
         .padding(.leading, 22).padding(.trailing, 10).frame(height: 54).glass(Capsule()).padding(.horizontal, 24).padding(.bottom, 18)
     }
@@ -36,14 +44,15 @@ struct FloatingBar<Action: View>: View {
 
 struct CleanView: View {
     @Environment(AppModel.self) private var model
-    @State private var level: Safety?
     @State private var open: Set<CategoryID> = []
 
-    private var shown: [CategoryID] { CategoryID.allCases.filter { c in (level == nil || c.safety == level) && model.items.contains { $0.category == c } } }
+    private var shown: [CategoryID] { CategoryID.allCases.filter { c in (model.cleanLevel == nil || c.safety == model.cleanLevel) && model.items.contains { $0.category == c } } }
 
     var body: some View {
+        @Bindable var model = model
+        let chosen = model.chosen
         VStack(spacing: 0) {
-            Header(title: "Clean Up") { Choice(value: $level, options: [(nil, "All"), (.safe, "Safe"), (.review, "Review")]) }
+            Header(title: "Clean Up") { Choice(value: $model.cleanLevel, options: [(nil, "All"), (.safe, "Safe"), (.review, "Review")]) }
             ScrollView {
                 LazyVStack(spacing: 8) {
                     ForEach(shown) { category in group(category).transition(.opacity.combined(with: .scale(scale: 0.97))) }
@@ -53,8 +62,9 @@ struct CleanView: View {
             }
             .padding(.bottom, 44) // The list ends behind the middle of the floating bar.
             .overlay(alignment: .bottom) {
-                FloatingBar(bytes: model.chosen.reduce(0) { $0 + $1.bytes }) {
-                    Button("Review and Clean") { model.present(.confirm) }.buttonStyle(PillButton(primary: true)).disabled(model.chosen.isEmpty || model.scanning)
+                FloatingBar(bytes: chosen.reduce(0) { $0 + $1.bytes }, count: chosen.count, hidden: model.cleanLevel == nil ? 0 : chosen.filter { $0.category.safety != model.cleanLevel }.count,
+                            show: { withAnimation(Motion.move) { model.cleanLevel = nil } }, clear: { withAnimation(Motion.number) { model.selection = [] } }) {
+                    Button("Review and Clean") { model.review(chosen) }.buttonStyle(PillButton(primary: true)).disabled(chosen.isEmpty || model.scanning)
                 }
             }
         }

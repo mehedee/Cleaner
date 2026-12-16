@@ -7,7 +7,9 @@ enum Demo {
     static func play(_ model: AppModel) async {
         let env = ProcessInfo.processInfo.environment
         guard let out = env["CLEANER_SHOTS"], env["CLEANER_HOME"] != nil else { return }
-        if let look = env["CLEANER_LOOK"] { NSApp.appearance = NSAppearance(named: look == "light" ? .aqua : .darkAqua) }
+        let settings = Settings.shared
+        settings.theme = env["CLEANER_LOOK"].flatMap(Settings.Theme.init) ?? .obsidian
+        settings.iconStyle = .gloss; settings.appIcon = .obsidian; settings.unusedDays = 90; settings.largeMinimum = 100_000_000
         var log: [String] = [], stamps: [CFTimeInterval] = []
         func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
         func shot(_ name: String) async {
@@ -30,7 +32,98 @@ enum Demo {
             let fps = Double(gaps.count) / gaps.reduce(0, +), late = gaps.filter { $0 > 0.0125 }.count
             log.append(String(format: "%@: %.1f fps, %d frames, %d late, worst %.1f ms", name, fps, gaps.count, late, gaps.max()! * 1000))
         }
+        func there(_ path: String) -> Bool { FileManager.default.fileExists(atPath: model.home + "/" + path) }
+        func settled() async { await wait(0.3); while model.uninstall?.stage == .working || model.loadingApps { await wait(0.05) }; await wait(0.8) }
+        func uninstall() async {
+            let data = "Library/Application Support/test.cleaner.sketchpad", prefs = "Library/Preferences/test.cleaner.sketchpad.plist", cache = "Library/Caches/test.cleaner.sketchpad", app = "Applications/Sketchpad.app"
+            guard let pad = model.apps.first(where: { $0.name == "Sketchpad" }) else { log.append("uninstall: fixture missing"); return }
+            await measure("uninstall sheet", 0.8) { model.openUninstall(pad) }
+            await wait(0.4); await shot("uninstall-keep")
+            log.append("keep: picked \(model.uninstall!.chosen.map(\.kind.rawValue).sorted())")
+            model.startUninstall(); await settled()
+            log.append("after keep: app \(there(app)) cache \(there(cache)) data \(there(data)) settings \(there(prefs)) toast \(model.toast?.text ?? "none") problems \(model.uninstall?.problems ?? [])")
+            await shot("uninstalled")
+            model.undoTrash(); await settled()
+            log.append("after undo: app \(there(app)) cache \(there(cache))")
+            if let again = model.apps.first(where: { $0.name == "Sketchpad" }) {
+                model.openUninstall(again); await wait(0.7); model.keepData(false); await wait(0.9); await shot("uninstall-all")
+                log.append("all: unsure left out \(model.uninstall!.footprint!.items.filter { !$0.certain }.allSatisfy { !model.uninstall!.picked.contains($0.id) })")
+                model.startUninstall(); await settled()
+                log.append("after all: app \(there(app)) cache \(there(cache)) data \(there(data)) settings \(there(prefs)) other app's data \(there("Library/Application Support/App/store"))")
+                model.undoTrash(); await settled()
+                log.append("after undo: app \(there(app)) data \(there(data)) settings \(there(prefs)) undo steps left \(model.moves.count)")
+            }
+            // A running app has to be closed first.
+            let path = model.home + "/" + app + "/Contents/MacOS/run", busy = Process()
+            busy.executableURL = URL(fileURLWithPath: path); busy.arguments = ["60"]
+            try? busy.run(); await wait(0.3)
+            if let again = model.apps.first(where: { $0.name == "Sketchpad" }) {
+                model.openUninstall(again); await wait(0.8); model.startUninstall(); await wait(0.4)
+                log.append("while running: blocked \(model.uninstall!.isOpen && there(app))"); await shot("uninstall-open")
+            }
+            busy.terminate(); model.dismiss(); await wait(0.6)
+            // An app macOS will not let go of: nothing else may change.
+            chmod(model.home + "/" + app, 0o555)
+            if env["CLEANER_LOCKED"] != nil, let again = model.apps.first(where: { $0.name == "Sketchpad" }) {
+                model.openUninstall(again); await wait(0.8); model.keepData(false); model.startUninstall(); await settled()
+                log.append("locked app: stage \(model.uninstall!.stage) app \(there(app)) data \(there(data))"); await shot("uninstall-finder")
+            }
+            chmod(model.home + "/" + app, 0o755); model.dismiss(); await wait(0.6)
+            if let service = model.apps.first(where: { $0.protection == .services }) { model.openUninstall(service); await wait(0.8); await shot("uninstall-services"); model.dismiss(); await wait(0.6) }
+        }
+        func map() async {
+            await measure("tab to map", 0.8) { model.show(.map) }
+            await shot("map-top")
+            await measure("zoom in", 0.6) { model.mapGo(["Home"]) }
+            await shot("map")
+            await measure("zoom two levels", 0.6) { model.mapGo(["Home", "Library", "Caches"]) }
+            await shot("map-caches")
+            model.mapStep(back: true); await wait(0.1); model.mapStep(back: false); await wait(0.1) // interrupts a zoom
+            await measure("zoom out", 0.6) { model.mapGo(["Home"]) }
+            let cache = ["Home", "Library", "Caches", "com.example.chat"], before = model.mapNode(["Home"])!.bytes
+            await model.mapSearch("example").first.map { model.mapGo(Array($0.path.dropLast()), select: $0.path) }
+            await wait(0.6); log.append("search selected \(model.mapSelection?.last ?? "nothing")"); await shot("map-selected")
+            if let detail = model.mapDetail(cache) {
+                model.review(detail.clean); await wait(0.6); await shot("map-clean")
+                log.append("map clean list \(model.confirmList.map(\.name)) while \(model.selection.count) others are ticked")
+                model.clean(model.confirmList); while model.run?.finished != true { await wait(0.05) }
+                await wait(0.4); model.dismiss(); await wait(0.6)
+                log.append("map cleaned: gone \(!there("Library/Caches/com.example.chat")), others kept \(there("Library/Caches/com.spotify.client/data")), still at \(model.mapPath), \(before - model.mapNode(["Home"])!.bytes) bytes less")
+            }
+            model.mapGo(["Home"]); await wait(0.5)
+            for name in ["Documents", "Library", "Projects", ".npm"] { if case .success = model.mapDetail(["Home", name])!.trash { log.append("UNSAFE: offers to move \(name)") } }
+            if env["CLEANER_TRASH"] != nil, let own = model.mapDetail(["Home", "Projects", "api"]) {
+                model.mapTrash(own); await wait(1)
+                log.append("folder moved: \(!there("Projects/api")), kept \(there("Projects/shop")), map \(model.mapNode(["Home", "Projects", "api"]) == nil), toast \(model.toast?.text ?? "none")")
+                model.undoTrash(); await wait(1)
+                log.append("folder back: \(there("Projects/api/staging-dump.sql")), map \(model.mapNode(["Home", "Projects", "api"])?.bytes ?? 0)")
+            }
+            model.mapGo(["Home", AppModel.small]); await wait(1)
+            log.append("smaller items: \(model.mapPath.map(AppModel.label)) \(model.mapNode(model.mapPath)?.children.map(\.name) ?? [])"); await shot("map-small")
+            model.mapGo(["Home"]); await wait(0.5)
+        }
+        /// Every page, quickly, in one finish.
+        func gallery(_ name: String) async {
+            for tab in Tab.allCases { model.show(tab); await wait(tab == .memory ? 2.6 : 0.9); await shot("\(name)-\(tab.rawValue)") }
+            model.show(.overview); await wait(0.6)
+            model.openAutoClean(); await wait(0.8); await shot("\(name)-sheet"); model.dismiss(); await wait(0.6)
+        }
+        func memory() async {
+            await measure("tab to memory", 0.8) { model.show(.memory) }
+            await wait(3)
+            await measure("memory live", 5) {}
+            let names = ["Ballast", "Stubborn"]
+            model.memory.picked = Set(model.memory.apps.filter { names.contains($0.group.name) }.map(\.id))
+            log.append("memory: picked \(model.memory.chosen.map(\.group.name).sorted()), offered \(model.memory.apps.count), never offered Finder \(!model.memory.apps.contains { $0.group.name == "Finder" })")
+            guard model.memory.chosen.count == 2, model.memory.prepare() else { return }
+            model.present(.quit); await wait(0.7); await shot("quit-sheet"); model.dismiss()
+            model.memory.quit { model.log($0) }; await wait(2)
+            while model.memory.working { await wait(0.1) }
+            await wait(0.6); await shot("quit-done")
+            log.append("memory: \(model.memory.closing.map { "\(($0.key as NSString).lastPathComponent) \($0.value)" }.sorted()), more available \(model.memory.result.map { (MemoryModel.free($0.after) - MemoryModel.free($0.before)) >> 20 } ?? -1) MB")
+        }
         NSApp.activate(ignoringOtherApps: true)
+        NSApp.windows.first { $0.isVisible }?.level = .floating // a covered window draws nothing to measure
         model.dismiss()
         while model.scanning { await wait(0.05) }
         await wait(1.2)
@@ -38,11 +131,29 @@ enum Demo {
         log.append("selected \(model.chosen.map(\.name).sorted())")
         log.append("files \(model.files.map(\.name))")
         await shot("overview")
+        if let only = env["CLEANER_GALLERY"] {
+            for name in only.split(separator: ",").compactMap({ Settings.Theme(rawValue: String($0)) }) { settings.theme = name; await wait(0.5); await gallery(name.rawValue) }
+            settings.iconStyle = .line; model.show(.clean); await wait(0.8); await shot("icons-line")
+            settings.iconStyle = .colour; await wait(0.5); await shot("icons-colour"); settings.iconStyle = .gloss
+            try? "gallery done".write(toFile: out + "/log.txt", atomically: true, encoding: .utf8)
+            NSApp.terminate(nil); return
+        }
+        if let loop = env["CLEANER_LOOP"] {
+            for i in 0..<14 {
+                if loop == "sheet" { await measure("sheet \(i)", 0.8) { model.present(.auto) }; model.dismiss(); await wait(0.6) }
+                else { await measure("rescan \(i)", 1.6) { model.startScan() }; while model.scanning { await wait(0.05) } }
+            }
+            try? log.joined(separator: "\n").write(toFile: out + "/log.txt", atomically: true, encoding: .utf8)
+            NSApp.terminate(nil); return
+        }
+        model.present(.system); await wait(0.8); await shot("system"); model.dismiss(); await wait(0.6)
         await measure("rescan", 1.6) { model.startScan() }
         while model.scanning { await wait(0.05) }
         await wait(1.2)
         await measure("tab change", 0.8) { model.show(.clean) }
         await shot("clean")
+        model.cleanLevel = .review; await wait(0.5); await shot("clean-hidden"); model.cleanLevel = nil
+        log.append("logs wait for review: \(!model.safeItems.contains { $0.category == .logs } && model.items.contains { $0.category == .logs })")
         await measure("tab to files", 0.8) { model.show(.files) }
         model.fileSelection = Set(model.files.prefix(1).map(\.id))
         await wait(0.5); await shot("files")
@@ -54,9 +165,20 @@ enum Demo {
             model.undoTrash(); await wait(1)
             log.append("undone, back: \(FileManager.default.fileExists(atPath: name)) files \(model.files.count)")
         }
-        model.mapPath = ["Home"]
-        await measure("tab to map", 0.8) { model.show(.map) }
-        await shot("map")
+        await measure("tab to apps", 0.8) { model.show(.apps) }
+        while model.loadingApps { await wait(0.05) }
+        await wait(0.5); await shot("apps")
+        if env["CLEANER_TRASH"] != nil { await uninstall() }
+        await measure("tab to developer", 0.8) { model.show(.developer) }
+        await shot("developer"); log.append("developer: \(model.projects.map { "\($0.kind) \(($0.project! as NSString).lastPathComponent)" }.sorted()) tools \(model.tools.map(\.name))")
+        settings.unusedDays = 180; model.refreshModules(); await wait(0.5); log.append("unused after 180 days: \(model.items(in: .nodeModules).count)"); settings.unusedDays = 90; model.refreshModules(); await wait(0.5)
+        await map()
+        if env["CLEANER_TRASH"] != nil { await memory() }
+        await measure("tab to activity", 0.8) { model.show(.activity) }
+        await wait(0.4); await shot("activity"); log.append("activity: \(model.activity.map { "\($0.kind) \($0.title)" }), moves left \(model.moves.count)")
+        await measure("tab to settings", 0.8) { model.show(.settings) }
+        await measure("theme change", 0.8) { settings.theme = settings.look.dark ? .porcelain : .obsidian }
+        settings.theme = env["CLEANER_LOOK"].flatMap(Settings.Theme.init) ?? .obsidian; await wait(0.4)
         await measure("back to overview", 0.8) { model.show(.overview) }
         await measure("sheet", 0.8) { model.openAutoClean() }
         await shot("auto")
@@ -78,7 +200,8 @@ enum Demo {
         await click(-60, fromTop: 34); while model.scanning { await wait(0.05) }
         log.append("click rescan worked: \(model.treeVersion > scans)")
         await wait(0.8)
-        await click(-110, fromTop: 612); log.append("click auto clean: \(model.sheet == .auto)")
+        let height = NSApp.windows.first { $0.isVisible }!.contentView!.bounds.height, width = NSApp.windows.first { $0.isVisible }!.contentView!.bounds.width
+        await click(198 + (width - 198) / 2 - 90, fromTop: height - 70); log.append("click auto clean: \(model.sheet == .auto)")
         await wait(0.3)
         await measure("cleaning", 1.4) { model.clean(model.safeItems.filter { model.autoCategories.contains($0.category) }) }
         await shot("cleaning")

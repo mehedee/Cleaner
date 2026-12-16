@@ -1,7 +1,7 @@
 import CleanerCore
 import SwiftUI
 
-private struct SheetTitle: View {
+struct SheetTitle: View {
     let title: String, detail: String
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -29,7 +29,7 @@ struct AutoSheet: View {
                         Spacer()
                         Toggle(category.title, isOn: Binding { model.autoCategories.contains(category) } set: { on in
                             withAnimation(Motion.number) { if on { model.autoCategories.insert(category) } else { model.autoCategories.remove(category) } }
-                        }).toggleStyle(.switch).labelsHidden().tint(.action)
+                        }).toggleStyle(.switch).labelsHidden().tint(.mint1)
                     }
                     .frame(height: 56)
                     Divider().opacity(0.5)
@@ -51,7 +51,7 @@ struct AutoSheet: View {
 struct ConfirmSheet: View {
     @Environment(AppModel.self) private var model
     var body: some View {
-        let list = model.chosen, review = list.contains { $0.category.safety == .review }
+        let list = model.confirmList, review = list.contains { $0.category.safety == .review }
         VStack(spacing: 16) {
             SheetTitle(title: "Clean \(list.count) \(list.count == 1 ? "item" : "items")?",
                        detail: review ? "This includes items marked Review. Removing them is permanent." : "Apps can rebuild all of these. They skip the Trash.")
@@ -120,7 +120,7 @@ struct RunSheet: View {
             HStack {
                 if run.finished { HStack(spacing: 4) { if run.stopped { Text("Stopped early.") }; ByteText(model.free); Text("free now.") }.foregroundStyle(.secondary) }
                 Spacer()
-                if run.finished { Button("Done") { model.dismiss(); model.show(.overview) }.buttonStyle(PillButton(primary: true)).keyboardShortcut(.defaultAction) }
+                if run.finished { Button("Done") { model.dismiss(); if model.tab != .map { model.show(.overview) } }.buttonStyle(PillButton(primary: true)).keyboardShortcut(.defaultAction) }
                 else { Button(stopping ? "Stopping" : "Stop") { stopping = true; model.stopCleaning() }.buttonStyle(PillButton()).keyboardShortcut(.cancelAction).disabled(stopping) }
             }
         }
@@ -131,7 +131,7 @@ struct AccessSheet: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         VStack(spacing: 18) {
-            IconTile(symbol: "lock.open.fill", color: .action, size: 52)
+            IconTile(symbol: "lock.open.fill", color: .sky, size: 52)
             VStack(spacing: 8) {
                 Text(model.fullAccess ? "Full Disk Access is on" : "See your whole disk").font(.system(size: 21, weight: .bold))
                 Text(model.fullAccess ? "Cleaner can measure every folder in your account." : "macOS protects Documents, Downloads, the Trash and app data. Turn on Full Disk Access so Cleaner can measure them. Nothing leaves your Mac.")

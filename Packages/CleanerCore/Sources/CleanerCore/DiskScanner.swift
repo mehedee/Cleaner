@@ -34,6 +34,27 @@ public final class DiskNode: @unchecked Sendable, Identifiable {
 
     public func child(_ name: String) -> DiskNode? { children.first { $0.name == name } }
 
+    /// Detaches the item at `components` and takes its size off every folder above it.
+    @discardableResult public func remove(at components: ArraySlice<String>) -> DiskNode? {
+        guard let first = components.first, let next = child(first) else { return nil }
+        let taken: DiskNode?
+        if components.count == 1 { taken = next; children.removeAll { $0 === next } } else { taken = next.remove(at: components.dropFirst()) }
+        if let taken { bytes = max(0, bytes - taken.bytes); children.sort { $0.bytes > $1.bytes } }
+        return taken
+    }
+
+    /// Adds an item below `components`, creating folders that were too small to show before.
+    public func insert(_ node: DiskNode, at components: ArraySlice<String>) {
+        bytes += node.bytes
+        if let first = components.first {
+            let next = child(first) ?? { let new = DiskNode(name: first); children.append(new); return new }()
+            next.insert(node, at: components.dropFirst())
+        } else { children.append(node) }
+        children.sort { $0.bytes > $1.bytes }
+    }
+
+    public func renamed(_ name: String) -> DiskNode { DiskNode(name: name, isDirectory: isDirectory, bytes: bytes, children: children) }
+
     /// Takes removed bytes off every folder along `components`.
     public func subtract(_ amount: Int64, at components: ArraySlice<String>) {
         bytes = max(0, bytes - amount)
@@ -72,6 +93,8 @@ public struct ScanResult: Sendable {
     public var largeFiles: [LargeFile] = []
     /// `node_modules` folders that are not inside another one.
     public var nodeModules: [String: Int64] = [:]
+    /// Folders that look like a project's build output or dependencies. Names only, so the caller has to check them.
+    public var artifacts: [String: Int64] = [:]
     public var segments: [Int64] = []
     public var files = 0
     public var unreadable = 0
@@ -103,6 +126,7 @@ public final class DiskScanner: @unchecked Sendable {
     private var progress = ScanProgress()
     private var large: [LargeFile] = []
     private var modules: [(String, DiskNode)] = []
+    private var artifacts: [(String, DiskNode)] = []
     private var unreadable = 0
     private var segmentFor: [String: @Sendable (String, Int) -> Int] = [:]
 
@@ -141,6 +165,7 @@ public final class DiskScanner: @unchecked Sendable {
         result.cancelled = stopped
         for (path, node) in top { node.fold(minimum: options.detailMinimum); result.roots[path] = node }
         for (path, node) in modules { result.nodeModules[path] = node.bytes }
+        for (path, node) in artifacts { result.artifacts[path] = node.bytes }
         result.largeFiles = large.sorted { $0.bytes > $1.bytes }
         result.segments = progress.segments
         result.files = progress.files
@@ -204,7 +229,7 @@ public final class DiskScanner: @unchecked Sendable {
     private func finish(_ job: Job, _ found: Listing, failed: Bool, _ classify: [(String, @Sendable (String, Int) -> Int)]) {
         let rule = classify.first { job.path == $0.0 || job.path.hasPrefix($0.0 + "/") }?.1
         var next: [Job] = []
-        var moduleNodes: [(String, DiskNode)] = []
+        var moduleNodes: [(String, DiskNode)] = [], artifactNodes: [(String, DiskNode)] = []
         next.reserveCapacity(found.folders.count)
         for (name, _) in found.folders {
             let path = job.path + "/" + name
@@ -213,6 +238,7 @@ public final class DiskScanner: @unchecked Sendable {
             let node = DiskNode(name: name, isDirectory: true, bytes: 0, parent: job.node, segment: segment)
             let isModules = name == "node_modules"
             if isModules, job.personal, !job.inModules { moduleNodes.append((path, node)) }
+            if job.personal, !job.inModules, DevCatalog.folders[name] != nil { artifactNodes.append((path, node)) }
             let atHome = job.path == options.home
             let personal = job.personal && !name.hasPrefix(".") && !(atHome && name == "Library")
                 && !Self.packages.contains((name as NSString).pathExtension.lowercased())
@@ -238,11 +264,38 @@ public final class DiskScanner: @unchecked Sendable {
         progress.current = job.path
         large.append(contentsOf: offered)
         modules.append(contentsOf: moduleNodes)
+        artifacts.append(contentsOf: artifactNodes)
         if failed { unreadable += 1 }
         queue.append(contentsOf: next)
         active -= 1
         if !next.isEmpty || active == 0 { lock.broadcast() }
         lock.unlock()
+    }
+
+    /// Everything directly inside `path` that is not in `known`, with full detail. Used to open the map's "Smaller items".
+    public static func rest(of path: String, without known: Set<String>, skip: Set<String> = []) -> [DiskNode] {
+        var found: [DiskNode] = [], folders: [ScanRoot] = [], home = stat()
+        guard lstat(path, &home) == 0 else { return [] }
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: path)) ?? [] where !known.contains(name) {
+            let full = path == "/" ? "/" + name : path + "/" + name
+            var info = stat()
+            guard lstat(full, &info) == 0, info.st_dev == home.st_dev, !skip.contains(full) else { continue }
+            if info.st_mode & S_IFMT == S_IFDIR { folders.append(ScanRoot(path: full) { _, _ in 0 }) }
+            else if info.st_blocks > 0 { found.append(DiskNode(name: name, isDirectory: false, bytes: Int64(info.st_blocks) * 512)) }
+        }
+        var options = Options()
+        options.largeFileMinimum = 1; options.detailMinimum = 1; options.skip = skip
+        if !folders.isEmpty { found += DiskScanner(options: options).run(folders).roots.values.filter { $0.bytes > 0 } }
+        return found.sorted { $0.bytes > $1.bytes }
+    }
+
+    /// A fresh look at one folder with the detail the map shows, or nil when it is gone.
+    public static func tree(_ path: String) -> DiskNode? {
+        var info = stat()
+        guard lstat(path, &info) == 0 else { return nil }
+        let name = (path as NSString).lastPathComponent
+        guard info.st_mode & S_IFMT == S_IFDIR else { return DiskNode(name: name, isDirectory: false, bytes: Int64(info.st_blocks) * 512) }
+        return DiskScanner(options: Options()).run([ScanRoot(path: path) { _, _ in 0 }]).roots[path]
     }
 
     /// Size on disk of one file or folder, without keeping any detail.
