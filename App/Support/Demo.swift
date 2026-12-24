@@ -181,6 +181,7 @@ enum Demo {
         await measure("tab to developer", 0.8) { model.reclaim = .developer; model.show(.reclaim) }
         log.append("developer: \(model.projects.map { "\($0.kind) \(($0.project! as NSString).lastPathComponent)" }.sorted()) tools \(model.tools.map(\.name))")
         settings.unusedDays = 180; model.refreshModules(); await wait(0.5); log.append("unused after 180 days: \(model.items(in: .nodeModules).count)"); settings.unusedDays = 90; model.refreshModules(); await wait(0.5)
+        while model.toast != nil { await wait(0.1) }
         await map()
         if env["CLEANER_TRASH"] != nil { await memory() }
         await measure("tab to overview", 0.8) { model.show(.overview) }
