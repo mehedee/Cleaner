@@ -39,3 +39,7 @@ Open Settings from the sidebar or with Command-comma: four finishes (Obsidian, G
 - Docker storage is never removed. The Developer page only shows things.
 - Memory: Cleaner asks apps to quit the way their own Quit command does, after you confirm. It never forces one to close, never clears caches macOS manages, and never reads command lines.
 - The activity list is kept only while the app is open.
+
+## License
+
+[MIT](LICENSE).
