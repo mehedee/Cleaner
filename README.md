@@ -8,9 +8,15 @@ A native Mac app that finds reclaimable disk space and cleans it, shows your dis
 2. Open it. The app is signed by WorkersLab LLC and notarized by Apple.
 3. For a complete scan, turn on Full Disk Access: System Settings, Privacy & Security, Full Disk Access, then switch on Cleaner and reopen it.
 
+## Updates
+
+Cleaner looks for a new version each time it opens and once a day while it stays open. It shows what changed and asks before it installs, and it never restarts in the middle of a clean-up or uninstall. Turn off either check in Settings, or choose Check for Updates in the Cleaner menu. Version 2.0.0 and older have no updater, so install 2.1.0 by hand once.
+
+Checks and downloads contact GitHub. Cleaner uses the network for nothing else and sends no information about your Mac beyond what any download shows.
+
 ## Settings
 
-Open Settings from the sidebar or with Command-comma: five glass themes (Onyx, Graphite, Cobalt, Frost, Bloom) or automatic, what a scan offers, and whether scans are remembered. Reduce transparency in System Settings makes every theme solid.
+Open Settings from the sidebar or with Command-comma: five glass themes (Onyx, Graphite, Cobalt, Frost, Bloom) or automatic, what a scan offers, when to look for updates, and whether scans are remembered. Reduce transparency in System Settings makes every theme solid.
 
 ## Code
 
@@ -24,8 +30,9 @@ Open Settings from the sidebar or with Command-comma: five glass themes (Onyx, G
 - Create the Xcode project: `xcodegen generate` (install with `brew install xcodegen`)
 - Test: `cd Packages/CleanerCore && swift test`
 - Build the DMG: `Tools/package.sh` (needs Xcode, XcodeGen and a Developer ID certificate; set `NOTARY_PROFILE` to notarize)
+- Release: raise both versions in `project.yml`, write `docs/release-notes/<version>.md`, run `Tools/package.sh` with `NOTARY_PROFILE`, then attach the DMG and `build/update/appcast.xml` to the GitHub release `v<version>`. Never edit `appcast.xml`: it is signed. The signing key is in the login Keychain as `com.mehedee.cleaner`; keep a backup, because without it every copy needs one more install by hand.
 - Read-only scan from the command line: `swift run -c release scancheck ~ --list` (add `--apps` to see what the uninstaller would match)
-- Test tour against a throwaway folder: build with `SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEMO`, then set `CLEANER_HOME` and `CLEANER_SHOTS`. Give it its own `PRODUCT_BUNDLE_IDENTIFIER`, because the tour changes settings.
+- Test tour against a throwaway folder: build with `SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEMO`, then set `CLEANER_HOME` and `CLEANER_SHOTS`. Give it its own `PRODUCT_BUNDLE_IDENTIFIER`, because the tour changes settings, and set `ENABLE_HARDENED_RUNTIME=NO`, because a build without a certificate cannot load Sparkle otherwise. Updates are off in this build.
 
 ## Safety rules
 
@@ -40,6 +47,7 @@ Open Settings from the sidebar or with Command-comma: five glass themes (Onyx, G
 - Apple apps, apps with background services, data another copy still uses, and storage shared between apps are left alone.
 - Docker storage is never removed. Commands for developer tools are shown to copy; Cleaner never runs them.
 - Memory: Cleaner asks apps to quit the way their own Quit command does, after you confirm. It never forces one to close, never clears caches macOS manages, and never reads command lines.
+- An update installs only if both the version list and the disk image carry Cleaner's own signature.
 - The activity list is kept only while the app is open. Scan history holds folder names and sizes for 90 days on this Mac, never file names, and can be cleared or turned off.
 
 ## License
