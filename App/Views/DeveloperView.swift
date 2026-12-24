@@ -6,13 +6,13 @@ extension DevItem.Kind {
     var title: String {
         switch self {
         case .modules: "node_modules"; case .swift: "Swift build"; case .rust: "Rust build"; case .python: "Python environment"; case .composer: "Composer packages"; case .pods: "CocoaPods"; case .web: "Web build"
-        case .archives: "Xcode archives"; case .android: "Android SDK"; case .emulators: "Android emulators"; case .models: "Local AI models"; case .machines: "Containers and virtual machines"; case .languages: "Language versions"
+        case .archives: "Xcode archives"; case .android: "Android SDK"; case .emulators: "Android emulators"; case .models: "Local AI models"; case .machines: "Containers and virtual machines"; case .languages: "Language versions"; case .editorData: "VS Code data, may hold chats and edit history"
         }
     }
     var symbol: String {
         switch self {
         case .modules, .composer, .pods: "shippingbox"; case .swift, .rust, .web: "hammer"; case .python, .languages: "chevron.left.forwardslash.chevron.right"
-        case .archives: "archivebox"; case .android, .emulators: "candybarphone"; case .models: "brain"; case .machines: "server.rack"
+        case .archives: "archivebox"; case .android, .emulators: "candybarphone"; case .models: "brain"; case .machines: "server.rack"; case .editorData: "curlybraces"
         }
     }
 }

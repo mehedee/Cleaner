@@ -86,7 +86,7 @@ extension CategoryID {
     var symbol: String {
         switch self {
         case .appCaches: "macwindow"; case .hidden: "square.3.layers.3d"; case .compiler: "gearshape.2"; case .xcode: "hammer"; case .packages: "shippingbox"; case .offline: "globe"; case .logs: "doc.text"
-        case .editors: "curlybraces"; case .simulators: "iphone"; case .nodeModules: "folder"; case .temporary: "clock"; case .trash: "trash"; case .docker: "lock"
+        case .editors: "curlybraces"; case .oldSettings: "slider.horizontal.3"; case .simulators: "iphone"; case .nodeModules: "folder"; case .temporary: "clock"; case .trash: "trash"; case .docker: "lock"
         }
     }
     /// The part of Reclaim it is listed under.
