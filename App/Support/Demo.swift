@@ -144,6 +144,21 @@ enum Demo {
             try? "gallery done".write(toFile: out + "/log.txt", atomically: true, encoding: .utf8)
             NSApp.terminate(nil); return
         }
+        if env["CLEANER_EDITORS"] != nil {
+            model.reclaim = .developer; model.show(.reclaim); await wait(1); await shot("editors")
+            let old = model.items(in: .oldSettings), all = model.items.count
+            model.toggle(.oldSettings); old.forEach(model.toggle); model.review(old); model.clean(old); model.pick(goal: .max)
+            log.append("old \(old.map(\.name)), never ticked \(!model.selection.contains { id in old.contains { $0.id == id } }), no window \(model.sheet == nil), no run \(model.run == nil), busy \(model.items.filter(model.isBusy).map(\.name))")
+            if let first = old.first {
+                model.trashOldSettings(first); while model.changing { await wait(0.05) }
+                await wait(0.6); await shot("editors-trashed")
+                log.append("moved, gone \(!FileManager.default.fileExists(atPath: first.path)), toast \(model.toast?.text ?? "none")")
+                model.undoTrash(); while model.changing { await wait(0.05) }
+                log.append("undone, back \(FileManager.default.fileExists(atPath: first.path)), listed \(model.items.count == all && Set(model.items(in: .oldSettings)) == Set(old))")
+            }
+            try? log.joined(separator: "\n").write(toFile: out + "/log.txt", atomically: true, encoding: .utf8)
+            NSApp.terminate(nil); return
+        }
         if let loop = env["CLEANER_LOOP"] {
             for i in 0..<14 {
                 if loop == "sheet" { await measure("sheet \(i)", 0.8) { model.present(.auto) }; model.dismiss(); await wait(0.6) }

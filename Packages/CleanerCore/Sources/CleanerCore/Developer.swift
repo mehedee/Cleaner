@@ -3,7 +3,7 @@ import Foundation
 
 /// Something a developer tool keeps. Only shown, never removed by Cleaner.
 public struct DevItem: Identifiable, Hashable, Sendable {
-    public enum Kind: String, CaseIterable, Sendable { case modules, swift, rust, python, composer, pods, web, archives, android, emulators, models, machines, languages }
+    public enum Kind: String, CaseIterable, Sendable { case modules, swift, rust, python, composer, pods, web, archives, android, emulators, models, machines, languages, editorData }
     public let kind: Kind, name: String, path: String
     public var bytes: Int64
     /// The last time the project or item changed.
@@ -76,6 +76,8 @@ public enum DevCatalog {
                              ("GPT4All models", "Library/Application Support/nomic.ai/GPT4All"), ("Jan models", "Library/Application Support/Jan/data")] { add(.models, name, path) }
         for (name, path) in [("OrbStack", ".orbstack"), ("Colima", ".colima"), ("Lima", ".lima"), ("Podman", ".local/share/containers"), ("VirtualBox machines", "VirtualBox VMs"),
                              ("Parallels machines", "Parallels"), ("VMware machines", "Virtual Machines.localized"), ("minikube", ".minikube")] { add(.machines, name, path) }
+        // These may hold chats, extension data and edit history.
+        for (name, folder) in [("VS Code workspaces", "workspaceStorage"), ("VS Code extension data", "globalStorage"), ("VS Code edit history", "History")] { add(.editorData, name, "\(Editors.codeData)/User/\(folder)") }
         if fullAccess {
             add(.machines, "Docker", "Library/Containers/com.docker.docker/Data")
             add(.machines, "UTM machines", "Library/Containers/com.utmapp.UTM/Data/Documents")

@@ -59,6 +59,11 @@ struct CleanRun {
     var total: Int64 { groups.reduce(0) { $0 + $1.total } }
 }
 
+extension CleanItem {
+    /// False for what is never touched, and for what only ever moves to the Trash.
+    var isCleanable: Bool { category.safety != .locked && removal != .trash }
+}
+
 struct TrashMove: Identifiable {
     var id = UUID()
     let trashed: [Remover.Trashed]; let files: [LargeFile]; let items: [CleanItem]
@@ -115,6 +120,8 @@ final class StopFlag: Sendable {
     private(set) var free: Int64 = 0
     private(set) var fullAccess: Bool
     private(set) var busyIDs: Set<String> = []
+    /// JetBrains versions that have something open. Finding out takes a moment, so it is looked up in the background.
+    @ObservationIgnored private var openVersions: Set<String> = []
     /// When the numbers on screen were measured.
     private(set) var scannedAt: Date?
     private(set) var projects: [DevItem] = []
@@ -194,10 +201,10 @@ final class StopFlag: Sendable {
     // MARK: Derived values
 
     var used: Int64 { max(0, total - free) }
-    var cleanable: [CleanItem] { items.filter { $0.category.safety != .locked } }
+    var cleanable: [CleanItem] { items.filter(\.isCleanable) }
     var safeItems: [CleanItem] { items.filter { $0.category.safety == .safe && !isBusy($0) } }
     var safeBytes: Int64 { safeItems.reduce(0) { $0 + $1.bytes } }
-    var reviewBytes: Int64 { items.filter { $0.category.safety == .review && !isBusy($0) }.reduce(0) { $0 + $1.bytes } }
+    var reviewBytes: Int64 { items.filter { $0.category.safety == .review && $0.isCleanable && !isBusy($0) }.reduce(0) { $0 + $1.bytes } }
     /// Still taking up space until the Trash is emptied.
     var trashedBytes: Int64 { moves.reduce(0) { $0 + $1.trashed.reduce(0) { $0 + $1.bytes } } }
     var canAutoClean: Bool { !scanning && run == nil && sheet == nil && safeBytes > 0 }
@@ -247,6 +254,7 @@ final class StopFlag: Sendable {
     func recheckAccess() {
         let now = Self.checkAccess(home)
         refreshBusy()
+        checkVersions()
         refreshUninstall()
         guard now != fullAccess else { return }
         fullAccess = now
@@ -319,8 +327,16 @@ final class StopFlag: Sendable {
             return item.owners.contains { owner in
                 ids.contains { $0 == owner || owner.hasPrefix($0 + ".") || (owner.hasSuffix(".") && $0.hasPrefix(owner)) }
             }
-        }.map(\.id))
+        }.map(\.id)).union(openVersions)
         selection.subtract(busyIDs)
+    }
+
+    private func checkVersions() {
+        let list = items, catalog = Catalog(home: home, fullAccess: fullAccess, temp: temp)
+        Task {
+            openVersions = await Self.background { catalog.openVersions(list) }
+            if run == nil { refreshBusy() }
+        }
     }
 
     func startScan() {
@@ -357,7 +373,9 @@ final class StopFlag: Sendable {
             guard id == scanID else { return }
             FrameRate.boost()
             withAnimation(Motion.number) { items = Self.sorted(found.map(Self.named)) }
+            openVersions = []
             refreshBusy()
+            checkVersions()
             selection = Set(safeItems.map(\.id))
 
             let ticker = Task {
@@ -500,11 +518,11 @@ final class StopFlag: Sendable {
     }
 
     func toggle(_ item: CleanItem) {
-        guard !isBusy(item), item.category.safety != .locked else { return }
+        guard !isBusy(item), item.isCleanable else { return }
         if selection.remove(item.id) == nil { selection.insert(item.id) }
     }
     func toggle(_ category: CategoryID) {
-        let ids = items(in: category).filter { !isBusy($0) }.map(\.id)
+        let ids = items(in: category).filter { !isBusy($0) && $0.isCleanable }.map(\.id)
         if ids.allSatisfy(selection.contains) { selection.subtract(ids) } else { selection.formUnion(ids) }
     }
 
@@ -513,13 +531,13 @@ final class StopFlag: Sendable {
     /// Opens the confirmation window for exactly these items.
     func review(_ list: [CleanItem]) {
         refreshBusy()
-        confirmList = list.filter { !isBusy($0) && $0.category.safety != .locked }
+        confirmList = list.filter { !isBusy($0) && $0.isCleanable }
         if !confirmList.isEmpty { present(.confirm) }
     }
 
     func clean(_ picked: [CleanItem]) {
         refreshBusy()
-        let list = picked.filter { !isBusy($0) && $0.category.safety != .locked }
+        let list = picked.filter { !isBusy($0) && $0.isCleanable }
         guard !list.isEmpty, run == nil, !scanning, !changing else { return }
         let order = CategoryID.allCases.filter { c in list.contains { $0.category == c } }
         let flag = StopFlag(), remover = Remover(home: home, temp: temp)
@@ -676,6 +694,19 @@ final class StopFlag: Sendable {
             let word = moved.count == 1 ? "file" : "files"
             record(moved, title: moved.count == 1 ? moved[0].name : "\(moved.count) large files", skipped: skipped)
             notify(failed > 0 ? "\(moved.count) moved to Trash, \(failed) could not be moved" : "\(moved.count) \(word) moved. Empty the Trash to free space.", undo: !moved.isEmpty)
+        }
+    }
+
+    /// Old editor settings are never deleted, so they are not part of a clean-up.
+    func trashOldSettings(_ item: CleanItem) {
+        guard !isBusy(item), beginChange() else { return }
+        let remover = Remover(home: home)
+        Task {
+            defer { endChange() }
+            switch await Self.background({ Result { try remover.moveOldSettings(item) } }) {
+            case .success(let moved): record([moved], title: item.name); notify("\(item.name) moved. Empty the Trash to free space.", undo: true)
+            case .failure(let error): notify("\(item.name) was left in place: \(error.localizedDescription).", undo: false)
+            }
         }
     }
 
