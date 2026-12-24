@@ -6,9 +6,9 @@ cd "${0:h}/.."
 (cd Packages/CleanerCore && swift test >/dev/null)
 xcodegen generate >/dev/null
 rm -rf build/release build/stage
+mkdir -p build/stage
 xcodebuild -project Cleaner.xcodeproj -scheme Cleaner -configuration Release -derivedDataPath build/release \
   ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO build > build/release.log 2>&1 || { grep error: build/release.log; exit 1 }
-mkdir -p build/stage
 ditto build/release/Build/Products/Release/Cleaner.app build/stage/Cleaner.app
 codesign --force --options runtime --timestamp --sign "Developer ID Application" build/stage/Cleaner.app
 codesign --verify --strict --deep build/stage/Cleaner.app
