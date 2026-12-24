@@ -125,7 +125,7 @@ extension AppModel {
     func mapCleanable(_ path: [String]) -> (safe: [[String]: Int64], review: [[String]: Int64]) {
         let place = path.filter { $0 != Self.small }
         var safe: [[String]: Int64] = [:], review: [[String]: Int64] = [:]
-        for item in items where item.category.safety != .locked && !isBusy(item) {
+        for item in items where item.isCleanable && !isBusy(item) {
             guard let parts = mapComponents(item.path), parts.count > place.count, parts.starts(with: place) else { continue }
             for depth in 1...2 where parts.count >= place.count + depth {
                 let key = Array(parts[place.count..<place.count + depth])
@@ -148,9 +148,10 @@ extension AppModel {
         let file = mapFile(path)
         var clean: [CleanItem] = [], note: String?
         if let file {
-            let inside = items.filter { $0.path.hasPrefix(file + "/") && $0.category.safety != .locked }
+            let inside = items.filter { $0.path.hasPrefix(file + "/") && $0.isCleanable }
             if let exact = items.first(where: { $0.path == file }) {
                 if exact.category.safety == .locked { note = exact.category.explanation }
+                else if !exact.isCleanable { note = "\(exact.name). Move it to the Trash from Reclaim." }
                 else if isBusy(exact) { note = "Open now. Quit the app to clean this." } else { clean = [exact] }
             } else {
                 let free = inside.filter { !isBusy($0) }, safe = free.filter { $0.category.safety == .safe }

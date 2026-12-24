@@ -62,7 +62,7 @@ struct ConfirmSheet: View {
                             IconTile(symbol: item.category.symbol, color: item.category.color, size: 28)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(item.name).lineLimit(1).truncationMode(.middle)
-                                Text(item.category.title + (item.category.safety == .review ? ", review" : "")).font(.system(size: 12)).foregroundStyle(Look.now.dim)
+                                Text(item.category.title + (item.category.safety == .review ? ", review" : "") + (item.note.map { ". " + $0 } ?? "")).font(.system(size: 12)).foregroundStyle(Look.now.dim)
                             }
                             Spacer()
                             Text(Format.bytes(item.bytes)).monospacedDigit()

@@ -45,7 +45,11 @@ struct FloatingBar<Action: View>: View {
 /// Everything that can give space back, in one place.
 struct ReclaimView: View {
     @Environment(AppModel.self) private var model
+    #if DEMO
+    @State private var open = Set((ProcessInfo.processInfo.environment["CLEANER_OPEN"] ?? "").split(separator: ",").compactMap { CategoryID(rawValue: String($0)) })
+    #else
     @State private var open: Set<CategoryID> = []
+    #endif
     /// In whole GB. Nil until the slider is moved.
     @State private var goal: Double?
 
@@ -121,7 +125,7 @@ struct ReclaimView: View {
     private var top: Int64 { shown.map { model.items(in: $0).reduce(0) { $0 + $1.bytes } }.max() ?? 1 }
 
     private func group(_ category: CategoryID) -> some View {
-        let items = model.items(in: category), expanded = open.contains(category), locked = category.safety == .locked, bytes = items.reduce(0) { $0 + $1.bytes }
+        let items = model.items(in: category), expanded = open.contains(category), locked = !items.contains(where: \.isCleanable), bytes = items.reduce(0) { $0 + $1.bytes }
         return VStack(spacing: 0) {
             HStack(spacing: 13) {
                 if locked { Color.clear.frame(width: 20, height: 20) } else {
@@ -150,7 +154,7 @@ struct ReclaimView: View {
             .frame(height: 62)
             if category == .docker, let command = model.commands.first(where: { $0.tool == "Docker" }) { CommandRow(command: command).padding(.leading, 33).padding(.bottom, 12) }
             if expanded {
-                LazyVStack(spacing: 0) { ForEach(items) { row($0, locked: locked) } }.padding(.bottom, 8).transition(.opacity)
+                LazyVStack(spacing: 0) { ForEach(items) { if $0.removal == .trash { trashRow($0) } else { row($0, locked: locked) } } }.padding(.bottom, 8).transition(.opacity)
             }
         }
         .padding(.horizontal, 15).clipped().card()
@@ -164,7 +168,7 @@ struct ReclaimView: View {
                 if let app = AppIcon.owner(of: item) { AppIcon(path: app, size: 26) }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.name).lineLimit(1)
-                    Text(busy ? "Open now. Quit the app to clean this." : item.path.replacingOccurrences(of: model.home, with: "~")).font(.system(size: 12)).foregroundStyle(Look.now.dim).lineLimit(1).truncationMode(.middle)
+                    Text(busy ? "Open now. Quit the app to clean this." : detail(item)).font(.system(size: 12)).foregroundStyle(Look.now.dim).lineLimit(1).truncationMode(.middle)
                 }
                 Spacer()
                 Text(Format.bytes(item.bytes)).monospacedDigit().foregroundStyle(Look.now.dim)
@@ -175,6 +179,23 @@ struct ReclaimView: View {
         .accessibilityValue(model.selection.contains(item.id) ? "selected" : "not selected")
         .contextMenu { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.path)]) } }
     }
+
+    /// Goes to the Trash on its own, so it has a button instead of a tick.
+    private func trashRow(_ item: CleanItem) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.name).lineLimit(1)
+                Text(model.isBusy(item) ? "Open now. Quit the app to move this." : detail(item)).font(.system(size: 12)).foregroundStyle(Look.now.dim).lineLimit(1).truncationMode(.middle)
+            }
+            Spacer()
+            Text(Format.bytes(item.bytes)).monospacedDigit().foregroundStyle(Look.now.dim)
+            Button("Move to Trash") { model.trashOldSettings(item) }.buttonStyle(PillButton()).disabled(model.isBusy(item) || model.changing || model.scanning).accessibilityLabel("Move \(item.name) to the Trash")
+        }
+        .padding(.leading, 33).frame(height: 50)
+        .contextMenu { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.path)]) } }
+    }
+
+    private func detail(_ item: CleanItem) -> String { [item.note, item.path.replacingOccurrences(of: model.home, with: "~")].compactMap { $0 }.joined(separator: " · ") }
 
     private func state(_ items: [CleanItem]) -> CheckMark.State {
         let free = items.filter { !model.isBusy($0) }, count = free.filter { model.selection.contains($0.id) }.count

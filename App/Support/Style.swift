@@ -86,7 +86,7 @@ extension CategoryID {
     var symbol: String {
         switch self {
         case .appCaches: "macwindow"; case .hidden: "square.3.layers.3d"; case .compiler: "gearshape.2"; case .xcode: "hammer"; case .packages: "shippingbox"; case .offline: "globe"; case .logs: "doc.text"
-        case .editors: "curlybraces"; case .simulators: "iphone"; case .nodeModules: "folder"; case .temporary: "clock"; case .trash: "trash"; case .docker: "lock"
+        case .editors: "curlybraces"; case .oldSettings: "slider.horizontal.3"; case .simulators: "iphone"; case .nodeModules: "folder"; case .temporary: "clock"; case .trash: "trash"; case .docker: "lock"
         }
     }
     /// Its colour wherever its symbol or size is drawn. Green and orange stay with Safe and Review.
@@ -94,7 +94,7 @@ extension CategoryID {
         let hues = Look.now.hues
         return switch self {
         case .appCaches, .xcode, .simulators: hues.blue
-        case .editors, .compiler: hues.violet
+        case .editors, .oldSettings, .compiler: hues.violet
         case .offline, .docker: hues.cyan
         case .hidden: hues.pink
         case .packages, .nodeModules: hues.yellow

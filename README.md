@@ -41,6 +41,8 @@ Open Settings from the sidebar or with Command-comma: five glass themes (Onyx, G
 - Caches hidden inside an app are found by their exact names, only in folders laid out the way that kind of app does it, and never while the app is open. Sign-ins, history and settings are never offered, and offline website data waits for your review. Folder names not yet checked on a real app wait for your review.
 - If a clean-up is cut off, the next start offers to finish it. Cleaner only touches leftovers it wrote down itself.
 - Temporary items are offered only when nothing inside was touched for a day and no program has them open.
+- An old JetBrains version is one no installed app uses, and the newest of each product always stays. If any JetBrains app cannot be read, nothing counts as old. Its caches wait for your review because they may hold Local History, and its settings and plugins only ever go to the Trash, with Undo.
+- VS Code extensions are offered only when neither VS Code nor any of its profiles lists them, after a week, and while VS Code is closed. Workspace storage, extension data and edit history are shown and never offered.
 - Large files, your own folders and apps only ever go to the Trash, with Undo.
 - The map never offers to move your Library, hidden items, main folders such as Documents, iCloud items or anything outside your home folder.
 - Uninstalling keeps settings and data unless you choose otherwise. Files matched by name alone are never ticked for you.

@@ -17,8 +17,8 @@ targets:
       path: App/Support/Info.plist
       properties:
         CFBundleDisplayName: Cleaner
-        CFBundleShortVersionString: "2.1.0"
-        CFBundleVersion: "7"
+        CFBundleShortVersionString: "2.2.0"
+        CFBundleVersion: "8"
         SUFeedURL: https://github.com/mehedee/Cleaner/releases/latest/download/appcast.xml
         SUPublicEDKey: WlvWT16yhdYzFt1ElpPT66N48tWs0Sgu5U51zUmrTXY=
         SUEnableAutomaticChecks: true

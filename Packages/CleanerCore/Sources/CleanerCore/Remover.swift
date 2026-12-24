@@ -35,9 +35,10 @@ public struct Remover: Sendable {
     public init(home: String, temp: String? = nil) { self.init(home: home, temp: temp, holders: OpenFiles.holders) }
     init(home: String, temp: String? = nil, holders: @escaping @Sendable ([String]) -> [String: Set<String>]?) { self.home = home; self.temp = temp; self.holders = holders }
 
-    /// Throws when a program has something open in `folder`, or when that cannot be told.
-    private func checkUnused(_ folder: String) throws {
-        guard let open = holders([folder]), open.isEmpty else { throw RemovalError.inUse }
+    /// Throws when a program has something open in any of `folders`, or when that cannot be told.
+    private func checkUnused(_ folders: String...) throws { try checkUnused(folders) }
+    private func checkUnused(_ folders: [String]) throws {
+        guard let open = holders(folders), open.isEmpty else { throw RemovalError.inUse }
     }
 
     /// Folders whose direct children may be deleted.
@@ -45,7 +46,7 @@ public struct Remover: Sendable {
         .appCaches: ["Library/Caches", "Library/Caches/Google", "Library/Caches/BraveSoftware"],
         .xcode: ["Library/Developer/Xcode/DerivedData"],
         .logs: ["Library/Logs"],
-        .editors: ["Library/Caches/JetBrains", "Library/Caches/Google"],
+        .editors: ["Library/Caches/Google"],
         .simulators: ["iOS", "watchOS", "tvOS", "visionOS"].map { "Library/Developer/Xcode/\($0) DeviceSupport" },
         .trash: [".Trash"],
     ]
@@ -78,6 +79,22 @@ public struct Remover: Sendable {
         case (.simulators, .simulator(let udid)):
             guard home == NSHomeDirectory(), parent == "Library/Developer/CoreSimulator/Devices", name == udid, UUID(uuidString: udid) != nil else { throw RemovalError.notAllowed }
         case (_, .simulator): throw RemovalError.notAllowed
+        case (.oldSettings, .trash):
+            guard parent == Editors.settings else { throw RemovalError.notAllowed }
+            close(try openParent(of: parts))
+            guard Editors(home: home).old(in: parent).contains(name) else { throw RemovalError.notAllowed }
+            try checkUnused(Editors(home: home).places(of: name))
+        case (.oldSettings, _), (_, .trash): throw RemovalError.notAllowed
+        case (.editors, _) where parent == Editors.caches:
+            var info = stat()
+            guard lstat(item.path, &info) == 0 else { throw RemovalError.last }
+            guard info.st_mode & S_IFMT != S_IFLNK else { throw RemovalError.linkedFolder }
+            if item.old, !Editors(home: home).old(in: parent).contains(name) { throw RemovalError.changed }
+            try checkUnused(Editors(home: home).places(of: name))
+        case (.editors, _) where parent == Editors.extensions:
+            guard Editors(home: home).unusedExtensions().contains(name) else { throw RemovalError.notAllowed }
+            // VS Code keeps its data folder open, not every extension.
+            try checkUnused(home + "/" + parent, home + "/" + Editors.codeData)
         case (.packages, _):
             guard Catalog.packageCaches.contains(where: { $0.1 == relative }) else { throw RemovalError.notAllowed }
             if Catalog.runFrom.contains(relative) { try checkUnused(item.path) }
@@ -123,6 +140,7 @@ public struct Remover: Sendable {
 
     /// Deletes the item and reports the bytes removed. `stop` is checked between files.
     public func remove(_ item: CleanItem, stop: @escaping @Sendable () -> Bool = { false }) throws -> Outcome {
+        guard item.removal != .trash else { throw RemovalError.notAllowed }
         try validate(item)
         if case .simulator(let udid) = item.removal {
             let size = DiskScanner.measure(item.path)
@@ -380,6 +398,19 @@ public struct Remover: Sendable {
         let info = try examineOwn(path)
         guard FileIdentity(info) == identity else { throw RemovalError.changed }
         return try Self.trash(path, info, bytes: bytes)
+    }
+
+    /// Moves the settings and plugins of an old editor version to the Trash. There is no other way to remove them.
+    public func moveOldSettings(_ item: CleanItem) throws -> Trashed {
+        guard item.category == .oldSettings else { throw RemovalError.notAllowed }
+        try validate(item)
+        let (parent, name) = try openPlace(item.path)
+        defer { close(parent) }
+        var info = stat(), above = stat()
+        guard fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw RemovalError.last }
+        guard fstat(parent, &above) == 0, info.st_dev == above.st_dev else { throw RemovalError.otherVolume }
+        guard let shown = item.identity, shown == FileIdentity(info) else { throw RemovalError.changed }
+        return try Self.trash(item.path, info, bytes: item.bytes)
     }
 
     private static func containsMount(_ path: String) -> Bool {

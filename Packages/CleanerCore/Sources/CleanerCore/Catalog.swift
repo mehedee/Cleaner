@@ -4,7 +4,7 @@ import Foundation
 public enum Safety: String, Sendable { case safe, review, locked }
 
 public enum CategoryID: String, CaseIterable, Sendable, Identifiable {
-    case appCaches, hidden, compiler, xcode, packages, offline, logs, editors, simulators, nodeModules, temporary, trash, docker
+    case appCaches, hidden, compiler, xcode, packages, offline, logs, editors, oldSettings, simulators, nodeModules, temporary, trash, docker
     public var id: String { rawValue }
 
     public var title: String {
@@ -16,7 +16,8 @@ public enum CategoryID: String, CaseIterable, Sendable, Identifiable {
         case .xcode: "Xcode build data"
         case .packages: "Package caches"
         case .logs: "Logs"
-        case .editors: "Editor caches"
+        case .editors: "Editors"
+        case .oldSettings: "Old editor settings"
         case .simulators: "Simulators and devices"
         case .nodeModules: "Unused node_modules"
         case .temporary: "Temporary files"
@@ -34,7 +35,8 @@ public enum CategoryID: String, CaseIterable, Sendable, Identifiable {
         case .xcode: "Your next build will take longer, once."
         case .packages: "Downloaded again on the next install."
         case .logs: "You may still need these to look into a problem."
-        case .editors: "May include your editor's local edit history."
+        case .editors: "Caches that may hold your local edit history, and extensions nothing uses."
+        case .oldSettings: "Settings and plugins of versions you no longer have. They go to the Trash, with Undo."
         case .simulators: "Simulator apps and their data will be lost."
         case .nodeModules: "In projects you have not touched for a while."
         case .temporary: "Not used for a day, plus downloads kept by apps and command-line tools."
@@ -46,7 +48,7 @@ public enum CategoryID: String, CaseIterable, Sendable, Identifiable {
     public var safety: Safety {
         switch self {
         case .appCaches, .hidden, .compiler, .xcode, .packages: .safe
-        case .offline, .logs, .editors, .simulators, .nodeModules, .temporary, .trash: .review
+        case .offline, .logs, .editors, .oldSettings, .simulators, .nodeModules, .temporary, .trash: .review
         case .docker: .locked
         }
     }
@@ -56,6 +58,8 @@ public enum Removal: Hashable, Sendable {
     case delete
     /// Simulators are registered with Xcode, so Xcode's own tool has to remove them.
     case simulator(udid: String)
+    /// Only ever moved to the Trash, so it can be put back.
+    case trash
     case none
 }
 
@@ -67,13 +71,17 @@ public struct CleanItem: Identifiable, Hashable, Sendable {
     public let removal: Removal
     /// Bundle identifiers of apps that use this data.
     public let owners: [String]
+    /// Something to know before removing it.
+    public let note: String?
+    /// Shown as a version nothing uses any more, which must still be true when it is removed.
+    let old: Bool
     public var id: String { path }
     /// What was at `path` when it was found, so something that took its place later is never removed instead.
     let identity: FileIdentity?
 
-    public init(category: CategoryID, name: String, path: String, bytes: Int64 = 0, removal: Removal = .delete, owners: [String] = []) {
+    public init(category: CategoryID, name: String, path: String, bytes: Int64 = 0, removal: Removal = .delete, owners: [String] = [], note: String? = nil, old: Bool = false) {
         identity = FileIdentity(of: path)
-        self.category = category; self.name = name; self.path = path; self.bytes = bytes; self.removal = removal; self.owners = owners
+        self.category = category; self.name = name; self.path = path; self.bytes = bytes; self.removal = removal; self.owners = owners; self.note = note; self.old = old
     }
 }
 
@@ -163,11 +171,11 @@ public struct Catalog: Sendable {
             let relative = "Library/Caches/" + entry
             // Apple's own caches are managed by macOS.
             if entry.hasPrefix(".") || entry.hasPrefix("com.apple.") || claimed.contains(relative) || Self.appleNames.contains(entry) { continue }
-            if entry == "JetBrains" || entry == "Google" {
+            if entry == "JetBrains" { continue }
+            if entry == "Google" {
                 for sub in list(relative) where !sub.hasPrefix(".") {
-                    if entry == "JetBrains" || sub.hasPrefix("AndroidStudio") {
-                        items.append(CleanItem(category: .editors, name: sub, path: "\(home)/\(relative)/\(sub)",
-                                               owners: entry == "JetBrains" ? ["com.jetbrains."] : ["com.google.android.studio"]))
+                    if sub.hasPrefix("AndroidStudio") {
+                        items.append(CleanItem(category: .editors, name: sub, path: "\(home)/\(relative)/\(sub)", owners: ["com.google.android.studio"]))
                     } else if let owner = Self.vendors[entry]?[sub] {
                         items.append(CleanItem(category: .appCaches, name: "Google " + sub, path: "\(home)/\(relative)/\(sub)", owners: [owner]))
                     }
@@ -184,6 +192,7 @@ public struct Catalog: Sendable {
             items.append(CleanItem(category: .appCaches, name: Self.readable(entry), path: home + "/" + relative,
                                    owners: Self.owners[entry] ?? (entry.contains(".") ? [entry] : [])))
         }
+        items += editors()
         for (folder, owners) in Self.chromium.sorted(by: { $0.key < $1.key }) {
             for cache in list("Library/Application Support/" + folder) where Self.chromiumCaches.contains(cache) {
                 items.append(CleanItem(category: .appCaches, name: "\(folder), \(cache)", path: "\(home)/Library/Application Support/\(folder)/\(cache)", owners: owners))
@@ -231,6 +240,35 @@ public struct Catalog: Sendable {
         }
         return items
     }
+
+    /// JetBrains caches and old settings, and VS Code extensions nothing refers to.
+    private func editors() -> [CleanItem] {
+        let editors = Editors(home: home), oldCaches = editors.old(in: Editors.caches)
+        var items = list(Editors.caches).filter { !$0.hasPrefix(".") && !isLink(Editors.caches + "/" + $0) }.map { name in
+            CleanItem(category: .editors, name: Editors.name(name, old: oldCaches.contains(name)), path: "\(home)/\(Editors.caches)/\(name)", note: "May contain Local History", old: oldCaches.contains(name))
+        }
+        items += editors.old(in: Editors.settings).sorted().map { name in
+            CleanItem(category: .oldSettings, name: Editors.name(name, old: true), path: "\(home)/\(Editors.settings)/\(name)", removal: .trash, note: "Settings and plugins", old: true)
+        }
+        let unused = editors.unusedExtensions()
+        // Only while VS Code is closed, and only when that is certain.
+        if !unused.isEmpty, holders([Editors.extensions, Editors.codeData].map { home + "/" + $0 })?.isEmpty == true {
+            items += unused.map { name in
+                CleanItem(category: .editors, name: Editors.isUnfinished(name) ? "Unfinished extension install" : name + ", unused extension", path: "\(home)/\(Editors.extensions)/\(name)",
+                          owners: Self.chromium["Code"]!, note: "Not used by VS Code or its profiles")
+            }
+        }
+        return items
+    }
+    /// The JetBrains items among `items` whose version has something open. All of them when that cannot be told.
+    public func openVersions(_ items: [CleanItem]) -> Set<String> {
+        let editors = Editors(home: home), parents = [Editors.caches, Editors.settings].map { home + "/" + $0 }
+        let places = items.filter { parents.contains(($0.path as NSString).deletingLastPathComponent) }.map { ($0.id, editors.places(of: ($0.path as NSString).lastPathComponent)) }
+        guard !places.isEmpty else { return [] }
+        guard let open = holders(places.flatMap(\.1)) else { return Set(places.map(\.0)) }
+        return Set(places.filter { $0.1.contains { open[$0] != nil } }.map(\.0))
+    }
+    private func isLink(_ relative: String) -> Bool { var s = stat(); return lstat(home + "/" + relative, &s) != 0 || s.st_mode & S_IFMT == S_IFLNK }
 
     /// Storage apps keep out of sight. An app that is open keeps its items on the list, but only when it is known which app that is.
     private func hidden(besides listed: Set<String>) -> [CleanItem] {
@@ -309,7 +347,10 @@ public struct Catalog: Sendable {
         let cutoff = now.addingTimeInterval(-Double(days) * 86_400)
         return found.compactMap { path, bytes in
             let project = (path as NSString).deletingLastPathComponent
-            guard bytes >= Self.smallest, FileManager.default.fileExists(atPath: project + "/package.json"),
+            // Hidden folders and the Library hold tools' own data, such as an assistant's plugins, and are never cleaned here.
+            let parts = path.dropFirst(home.count + 1).split(separator: "/")
+            guard path.hasPrefix(home + "/"), parts.first != "Library", !parts.contains(where: { $0.hasPrefix(".") }),
+                  bytes >= Self.smallest, FileManager.default.fileExists(atPath: project + "/package.json"),
                   Self.lastActivity(project) < cutoff else { return nil }
             return CleanItem(category: .nodeModules, name: (project as NSString).lastPathComponent, path: path, bytes: bytes)
         }.sorted { $0.bytes > $1.bytes }

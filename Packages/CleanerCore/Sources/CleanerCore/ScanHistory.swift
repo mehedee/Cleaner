@@ -44,11 +44,11 @@ public struct ScanHistory: Sendable {
 
 /// Picks what to clean when someone needs a certain amount of space.
 public enum Goal {
-    /// Safe items first, then items that need a look. Never the Trash, which holds the user's own files.
+    /// Safe items first, then items that need a look. Never the Trash, which holds the user's own files, or anything that only moves there.
     public static func pick(_ bytes: Int64, from items: [CleanItem]) -> [CleanItem] {
         var need = bytes, picked: [CleanItem] = []
         for level in [Safety.safe, .review] {
-            var left = items.filter { $0.category.safety == level && $0.category != .trash }.sorted { $0.bytes > $1.bytes }
+            var left = items.filter { $0.category.safety == level && $0.category != .trash && $0.category != .oldSettings }.sorted { $0.bytes > $1.bytes }
             while need > 0, !left.isEmpty {
                 // The smallest one that is enough on its own, otherwise the biggest.
                 let next = left.remove(at: left.lastIndex { $0.bytes >= need } ?? 0)

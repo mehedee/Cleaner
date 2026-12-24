@@ -65,7 +65,7 @@ Tests use a fake home: a real cache, a look-alike "Cache" folder with no markers
 | Colour | Dark | Light | Clean-up categories | Storage bar | Memory bar |
 |---|---|---|---|---|---|
 | Blue | `6CA8FF` | `1F6FEB` | App caches, Xcode, Simulators | Applications | Apps |
-| Violet | `B18CFF` | `7A4FE0` | Editors, Compiler | Projects | System |
+| Violet | `B18CFF` | `7A4FE0` | Editors, Old editor settings, Compiler | Projects | System |
 | Cyan | `4FD0E8` | `0B7F9A` | Offline data, Docker | Library | Cached files |
 | Pink | `FF7EB6` | `C9307C` | Hidden inside apps | Personal files | Compressed |
 | Yellow | `F2D14B` | `8A6D00` | Packages, node_modules | | |
