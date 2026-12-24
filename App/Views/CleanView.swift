@@ -110,7 +110,7 @@ struct ReclaimView: View {
         Button { withAnimation(Motion.move) { model.reclaim = .files } } label: {
             HStack(spacing: 13) {
                 Color.clear.frame(width: 20, height: 20)
-                IconTile(symbol: "doc")
+                IconTile(symbol: "doc", color: Look.now.hues.pink)
                 VStack(alignment: .leading, spacing: 2) { Text("Large files").font(.system(size: 14, weight: .semibold)); Text("Your own files. They go to the Trash, with Undo.").font(.system(size: 13)).foregroundStyle(Look.now.dim) }
                 Spacer()
                 ByteText(model.files.reduce(0) { $0 + $1.bytes }).font(.system(size: 14, weight: .semibold))
@@ -121,8 +121,11 @@ struct ReclaimView: View {
         .buttonStyle(.plain).card()
     }
 
+    /// The largest category on show, which every size bar is measured against.
+    private var top: Int64 { shown.map { model.items(in: $0).reduce(0) { $0 + $1.bytes } }.max() ?? 1 }
+
     private func group(_ category: CategoryID) -> some View {
-        let items = model.items(in: category), expanded = open.contains(category), locked = !items.contains(where: \.isCleanable)
+        let items = model.items(in: category), expanded = open.contains(category), locked = !items.contains(where: \.isCleanable), bytes = items.reduce(0) { $0 + $1.bytes }
         return VStack(spacing: 0) {
             HStack(spacing: 13) {
                 if locked { Color.clear.frame(width: 20, height: 20) } else {
@@ -132,16 +135,16 @@ struct ReclaimView: View {
                 }
                 Button { FrameRate.boost(); withAnimation(Motion.move) { if expanded { open.remove(category) } else { open.insert(category) } } } label: {
                     HStack(spacing: 13) {
-                        IconTile(symbol: category.symbol)
+                        IconTile(symbol: category.symbol, color: category.color)
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 10) {
                                 Text(category.title).font(.system(size: 14, weight: .semibold))
                                 Text(category.safety.word).font(.system(size: 12, weight: .medium)).foregroundStyle(category.safety.ink)
                             }
                             Text(category.explanation).font(.system(size: 13)).foregroundStyle(Look.now.dim).lineLimit(1).truncationMode(.tail).help(category.explanation)
+                            SizeBar(bytes: bytes, top: top, color: category.color).padding(.top, 3)
                         }
-                        Spacer()
-                        ByteText(items.reduce(0) { $0 + $1.bytes }).font(.system(size: 14, weight: .semibold))
+                        ByteText(bytes).font(.system(size: 14, weight: .semibold)).frame(minWidth: 62, alignment: .trailing)
                         Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundStyle(Look.now.dim).rotationEffect(.degrees(expanded ? 90 : 0))
                     }
                     .contentShape(Rectangle())

@@ -4,6 +4,9 @@ import SwiftUI
 
 /// Test-only tour of the app, compiled out of the shipped build. Runs against the folder in CLEANER_HOME.
 enum Demo {
+    /// Stand-ins for the two accessibility settings, which would otherwise have to be changed for the whole Mac.
+    static let solid = ProcessInfo.processInfo.environment["CLEANER_SOLID"] != nil, contrast = ProcessInfo.processInfo.environment["CLEANER_CONTRAST"] != nil
+
     static func play(_ model: AppModel) async {
         let env = ProcessInfo.processInfo.environment
         guard let out = env["CLEANER_SHOTS"], env["CLEANER_HOME"] != nil else { return }

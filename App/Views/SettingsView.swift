@@ -92,7 +92,7 @@ private struct Miniature: View {
                 .padding(6).frame(width: 34).background(text.opacity(0.07), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             VStack(alignment: .leading, spacing: 6) {
                 Capsule().fill(look.ink).frame(width: 30, height: 6)
-                HStack(spacing: 1.5) { ForEach(Array([look.safeFill, look.reviewFill, look.tiles[0], look.tiles[1], look.tiles[2]].enumerated()), id: \.offset) { i, color in RoundedRectangle(cornerRadius: 2).fill(color).frame(width: [8, 16, 12, 9, 7][i]) } }.frame(height: 10)
+                HStack(spacing: 1.5) { ForEach(Array([look.safeFill, look.reviewFill, look.hues.blue, look.hues.violet, look.hues.cyan].enumerated()), id: \.offset) { i, color in RoundedRectangle(cornerRadius: 2).fill(color).frame(width: [8, 16, 12, 9, 7][i]) } }.frame(height: 10)
                 Spacer(minLength: 0)
                 HStack { Spacer(minLength: 0); Capsule().fill(look.accentFill).frame(width: 26, height: 10) }
             }

@@ -6,8 +6,16 @@ extension Color {
     init(_ hex: UInt32, _ alpha: Double = 1) { self.init(.sRGB, red: Double(hex >> 16 & 255) / 255, green: Double(hex >> 8 & 255) / 255, blue: Double(hex & 255) / 255, opacity: alpha) }
 }
 
-/// One theme for the whole app: tinted glass that lets a little of the desktop through. Green only ever means safe, and orange review.
+/// One theme for the whole app: tinted glass that lets a little of the desktop through. Green only ever means safe, and orange review. Everything else has its own colour.
 final class Look: Equatable {
+    /// Tells kinds of things apart. Never the only sign: a name or symbol always stands beside it.
+    struct Hues {
+        let blue: Color, violet: Color, cyan: Color, pink: Color, yellow: Color, slate: Color
+        static let dark = Hues(blue: Color(0x6CA8FF), violet: Color(0xB18CFF), cyan: Color(0x4FD0E8), pink: Color(0xFF7EB6), yellow: Color(0xF2D14B), slate: Color(0x9AA3B5))
+        static let light = Hues(blue: Color(0x1F6FEB), violet: Color(0x7A4FE0), cyan: Color(0x0B7F9A), pink: Color(0xC9307C), yellow: Color(0x8A6D00), slate: Color(0x667085))
+    }
+    var hues: Hues { dark ? .dark : .light }
+
     enum ID: String, CaseIterable, Identifiable { case onyx, graphite, cobalt, frost, bloom; var id: String { rawValue } }
     let id: ID, name: String, detail: String, dark: Bool
     /// The window's tint, top to bottom, a denser layer behind the page so small text stays readable, and what replaces both without transparency.
@@ -19,7 +27,7 @@ final class Look: Equatable {
     /// Text colours, then the fills of bars and blocks.
     let safe: Color, review: Color, safeFill: Color, reviewFill: Color
     let alert: Color
-    /// Neutral shades for everything that is only a size, strongest first.
+    /// Neutral shades for the Disk Map and whatever has no kind of its own, strongest first.
     let tiles: [Color]
     var accentFill: LinearGradient { LinearGradient(colors: accent, startPoint: .top, endPoint: .bottom) }
 

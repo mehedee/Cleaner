@@ -19,6 +19,7 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.recheckAccess() }
         #if DEMO
         .task { await Demo.play(model) }
+        .environment(\._accessibilityReduceTransparency, Demo.solid).environment(\._colorSchemeContrast, Demo.contrast ? .increased : .standard)
         #endif
     }
 
@@ -45,7 +46,7 @@ struct RootView: View {
         let on = model.tab == tab
         return Button { model.show(tab) } label: {
             HStack(spacing: 10) {
-                Image(systemName: tab.symbol).font(.system(size: 14, weight: .medium)).frame(width: 20)
+                Image(systemName: tab.symbol).font(.system(size: 14, weight: on ? .semibold : .medium)).foregroundStyle(on ? Look.now.ink : tab.color).frame(width: 20)
                 Text(tab.title).font(.system(size: 14, weight: on ? .semibold : .regular))
                 Spacer(minLength: 0)
             }

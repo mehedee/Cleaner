@@ -17,6 +17,20 @@ extension DevItem.Kind {
     }
 }
 
+extension DevItem.Kind {
+    /// Matches the clean-up category the same tool belongs to, where there is one.
+    var color: Color {
+        let hues = Look.now.hues
+        return switch self {
+        case .modules, .composer, .pods: hues.yellow
+        case .swift, .rust, .web, .archives, .android, .emulators: hues.blue
+        case .python, .languages, .editorData: hues.violet
+        case .machines: hues.cyan
+        case .models: hues.pink
+        }
+    }
+}
+
 /// What projects and tools take up, to look at. Nothing here can be deleted from Cleaner.
 struct DeveloperList: View {
     private struct Project: Identifiable { let id: String; let items: [DevItem]; var bytes: Int64 { items.reduce(0) { $0 + $1.bytes } } }
@@ -59,7 +73,7 @@ struct DeveloperList: View {
         return VStack(spacing: 0) {
             Button { FrameRate.boost(); withAnimation(Motion.move) { if expanded { open.remove(id) } else { open.insert(id) } } } label: {
                 HStack(spacing: 13) {
-                    IconTile(symbol: first.symbol)
+                    IconTile(symbol: first.symbol, color: first.color)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
                         Text(changed.map { "\(detail) · changed \($0.formatted(.relative(presentation: .named)))" } ?? detail).font(.system(size: 13)).foregroundStyle(Look.now.dim).lineLimit(1).truncationMode(.middle)

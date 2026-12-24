@@ -141,7 +141,11 @@ private struct Changes: View {
                 Button { model.mapPath = place.path; model.show(.map) } label: {
                     HStack(spacing: 10) {
                         Text(place.name).lineLimit(1).truncationMode(.middle).frame(width: 126, alignment: .leading)
-                        GeometryReader { space in Capsule().fill(change.bytes > 0 ? Color.shade(0) : .shade(2)).frame(width: max(4, space.size.width * CGFloat(abs(change.bytes)) / CGFloat(top))) }.frame(height: 6)
+                        GeometryReader { space in
+                            // Filled for growth, an outline for what shrank, so it does not take colour to tell.
+                            Group { if change.bytes > 0 { Capsule().fill(Look.now.hues.pink) } else { Capsule().strokeBorder(Look.now.hues.cyan, lineWidth: 1.5) } }.frame(width: max(6, space.size.width * CGFloat(abs(change.bytes)) / CGFloat(top)))
+                        }
+                        .frame(height: 6)
                         Text((change.bytes > 0 ? "+" : "−") + Format.bytes(abs(change.bytes))).monospacedDigit().fontWeight(.semibold).fixedSize()
                     }
                     .font(.system(size: 13)).frame(height: 28).contentShape(Rectangle())
@@ -176,7 +180,7 @@ struct SystemSheet: View {
                     let odd = part.name == model.unexplained
                     VStack(spacing: 5) {
                         HStack { Text(Self.names[part.name] ?? part.name); if part.name.hasPrefix("/") { Text(part.name).font(.system(size: 12)).foregroundStyle(Look.now.dim) }; Spacer(); Text(Format.bytes(part.bytes)).monospacedDigit().fontWeight(.semibold) }
-                        GeometryReader { space in Capsule().fill(.primary.opacity(0.08)).overlay(alignment: .leading) { Capsule().fill(Color.shade(odd ? 2 : 0)).frame(width: max(4, space.size.width * CGFloat(part.bytes) / CGFloat(top))) } }.frame(height: 5)
+                        SizeBar(bytes: part.bytes, top: top, color: odd ? .shade(1) : Look.now.hues.slate)
                     }
                     .accessibilityElement(children: .combine)
                 }

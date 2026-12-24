@@ -31,6 +31,9 @@ struct Pages: NSViewRepresentable {
             .allowsHitTesting(model.sheet == nil && model.run == nil)
             // Nothing behind the cleaning window needs to animate.
             .transaction { if model.run != nil { $0.animation = nil } }
+            #if DEMO
+            .environment(\._accessibilityReduceTransparency, Demo.solid).environment(\._colorSchemeContrast, Demo.contrast ? .increased : .standard)
+            #endif
         }
     }
 

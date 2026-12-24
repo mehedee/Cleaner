@@ -65,7 +65,7 @@ struct FilesView: View {
             Button { if model.fileSelection.remove(file.id) == nil { model.fileSelection.insert(file.id) } } label: {
                 HStack(spacing: 13) {
                     CheckMark(state: on ? .on : .off)
-                    IconTile(symbol: kind(file.name))
+                    IconTile(symbol: kind(file.name), color: Look.now.hues.pink)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(file.name).font(.system(size: 14, weight: .semibold)).lineLimit(1).truncationMode(.middle)
                         Text("\(folder(file)) · changed \(file.modified.formatted(.relative(presentation: .named)))").font(.system(size: 13)).foregroundStyle(Look.now.dim).lineLimit(1).truncationMode(.head)

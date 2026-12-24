@@ -10,7 +10,8 @@ struct MemoryView: View {
 
     private var parts: [(String, Int64, Color)] {
         guard let now = memory.now else { return [] }
-        return [("Apps", now.app, .shade(0)), ("System", now.wired, .shade(1)), ("Compressed", now.compressed, .shade(2)), ("Cached files", now.cached, .shade(3)), ("Free", now.free, Look.now.raised)]
+        let hues = Look.now.hues
+        return [("Apps", now.app, hues.blue), ("System", now.wired, hues.violet), ("Compressed", now.compressed, hues.pink), ("Cached files", now.cached, hues.cyan), ("Free", now.free, Look.now.raised)]
     }
 
     var body: some View {
@@ -90,7 +91,7 @@ struct MemoryView: View {
                         AppIcon(path: app.group.id, size: 32)
                         VStack(alignment: .leading, spacing: 5) {
                             HStack(spacing: 8) { Text(app.group.name).font(.system(size: 14, weight: .semibold)).lineLimit(1); Text(note(app)).font(.system(size: 12)).foregroundStyle(Look.now.dim).lineLimit(1) }
-                            GeometryReader { space in Capsule().fill(.primary.opacity(0.08)).overlay(alignment: .leading) { Capsule().fill(Color.shade(0)).frame(width: max(4, space.size.width * CGFloat(app.group.bytes) / CGFloat(top))) } }.frame(height: 4)
+                            SizeBar(bytes: app.group.bytes, top: top, color: Look.now.hues.blue)
                         }
                         Text(Format.memory(app.group.bytes)).font(.system(size: 14, weight: .semibold)).monospacedDigit().frame(minWidth: 62, alignment: .trailing)
                         Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundStyle(Look.now.dim).rotationEffect(.degrees(expanded ? 90 : 0))
@@ -130,7 +131,7 @@ struct MemoryView: View {
         return VStack(spacing: 0) {
             Button { FrameRate.boost(); withAnimation(Motion.move) { if expanded { open.remove("background") } else { open.insert("background") } } } label: {
                 HStack(spacing: 13) {
-                    IconTile(symbol: "cpu", size: 32)
+                    IconTile(symbol: "cpu", color: Look.now.hues.violet, size: 32)
                     VStack(alignment: .leading, spacing: 2) { Text("macOS and background programs").font(.system(size: 14, weight: .semibold)); Text("\(memory.others.reduce(0) { $0 + $1.count }) processes. Cleaner does not quit these.").font(.system(size: 12)).foregroundStyle(Look.now.dim) }
                     Spacer(); Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundStyle(Look.now.dim).rotationEffect(.degrees(expanded ? 90 : 0))
                 }
