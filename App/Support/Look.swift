@@ -69,6 +69,7 @@ final class Look: Equatable {
     var theme: Theme { didSet { store.set(theme.rawValue, forKey: "theme"); applyAppearance() } }
     /// Whether scans are remembered, to show what changed.
     var keepHistory: Bool { didSet { store.set(keepHistory, forKey: "keepHistory") } }
+    var updateOnOpen: Bool { didSet { store.set(updateOnOpen, forKey: "updateOnOpen") } }
     var scanOnOpen: Bool { didSet { store.set(scanOnOpen, forKey: "scanOnOpen") } }
     /// How long a project must be untouched before its node_modules is offered.
     var unusedDays: Int { didSet { store.set(unusedDays, forKey: "unusedDays") } }
@@ -88,6 +89,7 @@ final class Look: Equatable {
         func number(_ key: String, _ allowed: [Int], _ other: Int) -> Int { let value = UserDefaults.standard.integer(forKey: key); return allowed.contains(value) ? value : other }
         theme = Theme(saved: UserDefaults.standard.string(forKey: "theme"))
         keepHistory = UserDefaults.standard.object(forKey: "keepHistory") as? Bool ?? true
+        updateOnOpen = UserDefaults.standard.object(forKey: "updateOnOpen") as? Bool ?? true
         scanOnOpen = UserDefaults.standard.object(forKey: "scanOnOpen") as? Bool ?? true
         unusedDays = number("unusedDays", Self.days, 90); largeMinimum = number("largeMinimum", Self.sizes, 100_000_000); memorySeconds = number("memorySeconds", Self.seconds, 2)
     }

@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Bindable private var settings = Settings.shared
+    @Bindable private var updater = Updater.shared
     @State private var scans = 0
 
     var body: some View {
@@ -24,6 +25,13 @@ struct SettingsView: View {
                         line("Show large files") { menu($settings.largeMinimum, Settings.sizes, FilesView.title) }
                         Rule()
                         line("Update the Memory page every") { menu($settings.memorySeconds, Settings.seconds) { "\($0) seconds" } }
+                    }
+                    section("Updates", "Checks contact GitHub. Cleaner always asks before it installs an update.") {
+                        line("Check for updates when Cleaner opens") { Toggle("Check for updates when Cleaner opens", isOn: $settings.updateOnOpen).labelsHidden().toggleStyle(.switch).tint(Look.now.focus) }
+                        Rule()
+                        line("Check once a day while Cleaner is open") { Toggle("Check once a day while Cleaner is open", isOn: $updater.daily).labelsHidden().toggleStyle(.switch).tint(Look.now.focus).disabled(!updater.ready) }
+                        Rule()
+                        line(updater.status) { Button("Check now") { updater.check() }.buttonStyle(PillButton()).disabled(!updater.ready) }
                     }
                     section("Scan history", "Folder names and sizes only, kept on this Mac for 90 days.") {
                         line(scans == 0 ? "No scans saved" : "\(scans) \(scans == 1 ? "scan" : "scans") saved, one for each day") { Button("Clear history") { model.clearHistory(); countScans() }.buttonStyle(PillButton()).disabled(scans == 0) }

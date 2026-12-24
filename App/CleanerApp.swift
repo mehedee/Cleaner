@@ -9,13 +9,14 @@ struct CleanerApp: App {
         Window("Cleaner", id: "main") {
             RootView()
                 .environment(model)
-                .onAppear { delegate.model = model }
+                .onAppear { delegate.model = model; Updater.shared.start(model) }
                 .frame(minWidth: 820, minHeight: 600)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 980, height: 680)
         .commands {
             CommandGroup(replacing: .newItem) {}
+            CommandGroup(after: .appInfo) { Button("Check for Updates…") { Updater.shared.check() }.disabled(!Updater.shared.ready) }
             CommandGroup(replacing: .appSettings) { Button("Settings…") { model.show(.settings) }.keyboardShortcut(",") }
             CommandMenu("View Section") {
                 ForEach(Array(Tab.main.enumerated()), id: \.element) { index, tab in
