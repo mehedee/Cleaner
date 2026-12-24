@@ -8,17 +8,39 @@ enum OpenFiles {
     static func names(in folder: String) -> Set<String>? {
         var names = Set<String>()
         let prefix = folder + "/", short = prefix.hasPrefix("/private/") ? String(prefix.dropFirst(8)) : prefix
-        func note(_ path: String) {
+        let whole = visit { _, path in
             for start in [prefix, short] where path.hasPrefix(start) { names.insert(String(path.dropFirst(start.count).prefix { $0 != "/" })) }
         }
+        return whole ? names : nil
+    }
+
+    /// For each of `folders` that something has open, the programs that do. Nil when a program could not be fully checked.
+    /// Cleaner itself does not count.
+    static func holders(of folders: [String]) -> [String: Set<String>]? {
+        let wanted = Dictionary(folders.flatMap { [($0, $0)] + ($0.hasPrefix("/private/") ? [(String($0.dropFirst(8)), $0)] : []) }, uniquingKeysWith: { a, _ in a })
+        var found: [String: Set<pid_t>] = [:]
+        guard visit({ pid, path in
+            guard pid != getpid() else { return }
+            var rest = path[...]
+            while !rest.isEmpty {
+                if let folder = wanted[String(rest)] { found[folder, default: []].insert(pid) }
+                guard let slash = rest.lastIndex(of: "/") else { return }
+                rest = rest[..<slash]
+            }
+        }) else { return nil }
+        return found.mapValues { Set($0.map { program($0) ?? "" }) }
+    }
+
+    /// Calls `note` with everything this user's programs have open or are working in. False when that is not the whole picture.
+    private static func visit(_ note: (pid_t, String) -> Void) -> Bool {
         var pids = [pid_t](repeating: 0, count: max(64, Int(proc_listallpids(nil, 0)) + 256))
         let count = Int(proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size)))
-        guard count > 0, count < pids.count else { return nil }
+        guard count > 0, count < pids.count else { return false }
         for pid in pids.prefix(count) where pid > 0 {
-            switch state(pid) { case .other, .gone: continue; case .unknown: return nil; case .mine: break }
-            guard inspect(pid, note) || state(pid) == .gone else { return nil }
+            switch state(pid) { case .other, .gone: continue; case .unknown: return false; case .mine: break }
+            guard inspect(pid, { note(pid, $0) }) || state(pid) == .gone else { return false }
         }
-        return names
+        return true
     }
 
     private enum Process { case mine, other, gone, unknown }

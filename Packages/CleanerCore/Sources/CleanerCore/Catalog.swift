@@ -4,12 +4,15 @@ import Foundation
 public enum Safety: String, Sendable { case safe, review, locked }
 
 public enum CategoryID: String, CaseIterable, Sendable, Identifiable {
-    case appCaches, xcode, packages, logs, editors, simulators, nodeModules, temporary, trash, docker
+    case appCaches, hidden, compiler, xcode, packages, offline, logs, editors, simulators, nodeModules, temporary, trash, docker
     public var id: String { rawValue }
 
     public var title: String {
         switch self {
         case .appCaches: "App caches"
+        case .hidden: "Hidden inside apps"
+        case .compiler: "Compiler cache"
+        case .offline: "Offline website data"
         case .xcode: "Xcode build data"
         case .packages: "Package caches"
         case .logs: "Logs"
@@ -25,13 +28,16 @@ public enum CategoryID: String, CaseIterable, Sendable, Identifiable {
     public var explanation: String {
         switch self {
         case .appCaches: "Temporary files. Apps rebuild them when needed."
+        case .hidden: "Caches that apps keep next to your data. They refill as you use the app."
+        case .compiler: "Kept in a hidden system folder. Your next build will take longer, once."
+        case .offline: "May hold unsent work or offline copies. Check that you are online and synced."
         case .xcode: "Your next build will take longer, once."
         case .packages: "Downloaded again on the next install."
         case .logs: "You may still need these to look into a problem."
         case .editors: "May include your editor's local edit history."
         case .simulators: "Simulator apps and their data will be lost."
         case .nodeModules: "In projects you have not touched for a while."
-        case .temporary: "Not used for a day, plus downloads kept by command-line tools."
+        case .temporary: "Not used for a day, plus downloads kept by apps and command-line tools."
         case .trash: "Emptying is permanent."
         case .docker: "May hold databases. Clean it from Docker itself."
         }
@@ -39,8 +45,8 @@ public enum CategoryID: String, CaseIterable, Sendable, Identifiable {
 
     public var safety: Safety {
         switch self {
-        case .appCaches, .xcode, .packages: .safe
-        case .logs, .editors, .simulators, .nodeModules, .temporary, .trash: .review
+        case .appCaches, .hidden, .compiler, .xcode, .packages: .safe
+        case .offline, .logs, .editors, .simulators, .nodeModules, .temporary, .trash: .review
         case .docker: .locked
         }
     }
@@ -80,7 +86,13 @@ public struct Catalog: Sendable {
     /// The per-user temporary folder, fully resolved. Nil leaves it out.
     public let temp: String?
 
-    public init(home: String, fullAccess: Bool, temp: String? = nil) { self.home = home; self.fullAccess = fullAccess; self.temp = temp }
+    /// Which programs have something open in the given folders. Nil when that cannot be told.
+    let holders: @Sendable ([String]) -> [String: Set<String>]?
+
+    public init(home: String, fullAccess: Bool, temp: String? = nil) { self.init(home: home, fullAccess: fullAccess, temp: temp, holders: OpenFiles.holders) }
+    init(home: String, fullAccess: Bool, temp: String? = nil, holders: @escaping @Sendable ([String]) -> [String: Set<String>]?) {
+        self.home = home; self.fullAccess = fullAccess; self.temp = temp; self.holders = holders
+    }
 
     /// The per-user temporary folder macOS assigned to this account.
     public static func systemTemp() -> String? {
@@ -104,11 +116,12 @@ public struct Catalog: Sendable {
         "Docker Desktop": ["com.docker.docker", "com.electron.dockerdesktop"],
     ]
     static let chromiumCaches: Set<String> = ["Cache", "Code Cache", "GPUCache", "CachedData", "CachedExtensionVSIXs"]
-    /// Folders in `~/.cache` whose tools download their contents again. Others may hold sign-ins, so they are not offered.
+    /// Folders whose tools download their contents again. Others may hold sign-ins, so they are not offered.
     static let toolCaches: [(String, String)] = [
         ("Codex runtimes", ".cache/codex-runtimes"), ("Node", ".cache/node"), ("yt-dlp", ".cache/yt-dlp"), ("Puppeteer browsers", ".cache/puppeteer"),
         ("pre-commit", ".cache/pre-commit"), ("pip", ".cache/pip"), ("Hugging Face models", ".cache/huggingface/hub"), ("PyTorch", ".cache/torch"),
         ("Selenium", ".cache/selenium"), ("Yarn", ".cache/yarn"), ("pnpm", ".cache/pnpm"), ("Zed", ".cache/zed"), ("gitstatus", ".cache/gitstatus"),
+        ("npx tools", ".npm/_npx"), ("Maven packages", ".m2/repository"), ("NuGet packages", ".nuget/packages"), ("NuGet downloads", ".local/share/NuGet/http-cache"), ("Dart packages", ".pub-cache/hosted"),
     ]
 
     static let packageCaches: [(String, String)] = [
@@ -117,7 +130,7 @@ public struct Catalog: Sendable {
         ("Swift packages", "Library/Caches/org.swift.swiftpm"), ("Composer", "Library/Caches/composer"),
         ("Composer", ".composer/cache"), ("pip", "Library/Caches/pip"), ("uv", ".cache/uv"), ("Go builds", "Library/Caches/go-build"),
         ("Cargo downloads", ".cargo/registry/cache"), ("Playwright browsers", "Library/Caches/ms-playwright"),
-        ("Cypress", "Library/Caches/Cypress"),
+        ("Cypress", "Library/Caches/Cypress"), ("Gradle versions", ".gradle/wrapper/dists"), ("Go modules", "go/pkg/mod/cache/download"),
     ]
     /// Vendor folders that hold several apps' caches, with the app that owns each one.
     static let vendors: [String: [String: String]] = [
@@ -129,6 +142,10 @@ public struct Catalog: Sendable {
         "Docker Desktop": ["com.docker.docker"], "Zed": ["dev.zed.Zed"], "Codex": ["com.openai.codex"],
     ]
     static let smallest: Int64 = 1_000_000
+    /// Package folders that programs keep running from, so nothing may have them open.
+    static let runFrom: Set<String> = [".gradle/wrapper/dists"]
+    /// Who uses a data folder that does not carry the app's identifier.
+    private static let browsers = ["Google/Chrome": "com.google.Chrome", "BraveSoftware/Brave-Browser": "com.brave.Browser", "Microsoft Edge": "com.microsoft.edgemac"]
 
     private func list(_ relative: String) -> [String] {
         ((try? FileManager.default.contentsOfDirectory(atPath: home + "/" + relative)) ?? []).sorted()
@@ -172,6 +189,7 @@ public struct Catalog: Sendable {
                 items.append(CleanItem(category: .appCaches, name: "\(folder), \(cache)", path: "\(home)/Library/Application Support/\(folder)/\(cache)", owners: owners))
             }
         }
+        items += hidden(besides: Set(items.map(\.path)))
         for (name, path) in Self.toolCaches where exists(path) {
             items.append(CleanItem(category: .temporary, name: name, path: home + "/" + path))
         }
@@ -212,6 +230,32 @@ public struct Catalog: Sendable {
             if exists(docker) { items.append(CleanItem(category: .docker, name: "Docker storage", path: home + "/" + docker, removal: .none)) }
         }
         return items
+    }
+
+    /// Storage apps keep out of sight. An app that is open keeps its items on the list, but only when it is known which app that is.
+    private func hidden(besides listed: Set<String>) -> [CleanItem] {
+        var found = HiddenStorage.find(home: home).map { path, place in
+            let app = String(place.app.dropFirst(HiddenStorage.support.count + 1)), top = Self.browsers[app] == nil ? String(app.prefix { $0 != "/" }) : (app as NSString).lastPathComponent, profile = (place.data as NSString).lastPathComponent
+            let part = place.data == place.app ? "" : profile.count > 24 ? " (profile)" : " (\(profile))", detail = place.detail == "old logs" ? (path as NSString).lastPathComponent : place.detail
+            return (path: path, category: place.category, folder: place.app, name: "\(Self.readable(top))\(part), \(detail)", owners: Self.chromium[app] ?? Self.browsers[app].map { [$0] } ?? [])
+        }
+        if fullAccess { found += HiddenStorage.findContainers(home: home).map { ($0.path, $0.category, $0.folder, "\(Self.readable($0.id)), \($0.category == .hidden ? "app container" : "shared container")", $0.category == .hidden ? [$0.id] : []) } }
+        found.removeAll { listed.contains(home + "/" + $0.path) }
+        let compiler = HiddenStorage.compilerCache(temp: temp).flatMap { FileIdentity(of: $0) == nil ? nil : $0 }
+        guard !found.isEmpty || compiler != nil, let open = holders(Array(Set(found.map { home + "/" + $0.folder })) + [compiler].compactMap { $0 }) else { return [] }
+        var items = found.compactMap { item -> CleanItem? in
+            var owners = Set(item.owners)
+            for program in open[home + "/" + item.folder] ?? [] { if let id = Self.app(running: program) { owners.insert(id) } else { return nil } }
+            return CleanItem(category: item.category, name: item.name, path: home + "/" + item.path, owners: owners.sorted())
+        }
+        if let compiler, open[compiler] == nil { items.append(CleanItem(category: .compiler, name: "Clang modules", path: compiler, owners: ["com.apple.dt.Xcode"])) }
+        return items
+    }
+
+    /// The identifier of the outermost app a program belongs to.
+    private static func app(running program: String) -> String? {
+        guard let end = program.range(of: ".app/") else { return nil }
+        return NSDictionary(contentsOfFile: program[..<end.lowerBound] + ".app/Contents/Info.plist")?["CFBundleIdentifier"] as? String
     }
 
     /// True when nothing inside a temporary item was read or changed for a day. Anything unreadable, or that another

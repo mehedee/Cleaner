@@ -1,68 +1,46 @@
 import SwiftUI
 
-struct ActivityView: View {
+/// What Cleaner did since it was opened, on the Overview page.
+struct RecentActivity: View {
     @Environment(AppModel.self) private var model
     @State private var open: Set<UUID> = []
+    @State private var all = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            Header(title: "Activity") { Text("Since you opened Cleaner").font(.system(size: 12)).foregroundStyle(.secondary) }
-            HStack(spacing: 10) {
-                tile("Freed", model.freed, "Removed for good")
-                tile("Waiting in the Trash", model.trashedBytes, model.moves.isEmpty ? "Nothing to undo" : "Still takes up space until you empty the Trash")
-            }
-            .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 24).padding(.bottom, 14)
-            ScrollView {
-                LazyVStack(spacing: 8) {
-                    ForEach(model.activity) { row($0).transition(.opacity.combined(with: .offset(y: -14))) }
-                    if model.activity.isEmpty { Text("Anything Cleaner removes, moves or puts back is listed here.").foregroundStyle(.secondary).padding(.top, 70) }
-                }
-                .padding(.horizontal, 24).padding(.bottom, 24)
-            }
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Recent activity").font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            Text(summary).font(.system(size: 12)).foregroundStyle(Look.now.dim).padding(.top, 2).padding(.bottom, 6).fixedSize(horizontal: false, vertical: true)
+            ForEach(all ? model.activity : Array(model.activity.prefix(4))) { row($0).transition(.opacity) }
+            if model.activity.count > 4 { Button(all ? "Show less" : "Show all \(model.activity.count)") { withAnimation(Motion.move) { all.toggle() } }.buttonStyle(.plain).foregroundStyle(Look.now.dim).font(.system(size: 13)).padding(.top, 8) }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).padding(18).card(18)
     }
 
-    private func tile(_ title: String, _ bytes: Int64, _ detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
-            ByteText(bytes).font(.system(size: 30, weight: .bold)).tracking(-0.5).foregroundStyle(Look.now.headline)
-            Text(detail).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading).padding(18).card(18).accessibilityElement(children: .combine)
+    private var summary: String {
+        guard !model.activity.isEmpty else { return "Anything Cleaner removes, moves or puts back is listed here until you close it." }
+        let trash = model.trashedBytes
+        return "\(Format.bytes(model.freed)) freed." + (trash > 0 ? " \(Format.bytes(trash)) waits in the Trash and still takes up space." : "")
     }
 
-    private func face(_ kind: Activity.Kind) -> (String, Color, String) {
-        switch kind {
-        case .cleaned: ("sparkles", .mint1, "Cleaned"); case .trashed: ("trash.fill", .slate, "Moved to the Trash")
-        case .restored: ("arrow.uturn.backward", .sky, "Put back"); case .quit: ("memorychip", .indigo1, "Quit")
-        }
-    }
+    private func word(_ kind: Activity.Kind) -> String { switch kind { case .cleaned: "Cleaned"; case .trashed: "Moved to the Trash"; case .restored: "Put back"; case .quit: "Quit" } }
 
     private func row(_ entry: Activity) -> some View {
-        let face = face(entry.kind), undo = entry.move.flatMap { id in model.moves.first { $0.id == id } }, expanded = open.contains(entry.id)
-        return VStack(spacing: 0) {
-            HStack(spacing: 13) {
-                IconTile(symbol: face.0, color: face.1)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.title).font(.system(size: 14, weight: .semibold)).lineLimit(1).truncationMode(.middle)
-                    HStack(spacing: 5) {
-                        Text("\(face.2) at \(entry.date.formatted(date: .omitted, time: .shortened))")
-                        if !entry.skipped.isEmpty {
-                            Button("· \(entry.skipped.count) left alone") { withAnimation(Motion.move) { if expanded { open.remove(entry.id) } else { open.insert(entry.id) } } }.buttonStyle(.plain).foregroundStyle(Color.amber)
-                        }
+        let undo = entry.move.flatMap { id in model.moves.first { $0.id == id } }, expanded = open.contains(entry.id)
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(entry.title).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                    Text(undo == nil && entry.note != nil ? entry.note! : "\(word(entry.kind)) at \(entry.date.formatted(date: .omitted, time: .shortened))").font(.system(size: 12)).foregroundStyle(Look.now.dim).fixedSize(horizontal: false, vertical: true)
+                    if !entry.skipped.isEmpty {
+                        Button("\(entry.skipped.count) left alone") { withAnimation(Motion.move) { if expanded { open.remove(entry.id) } else { open.insert(entry.id) } } }.buttonStyle(.plain).font(.system(size: 12)).underline()
                     }
-                    .font(.system(size: 13)).foregroundStyle(.secondary)
                 }
-                Spacer()
-                if entry.bytes > 0 { Text(Format.bytes(entry.bytes)).font(.system(size: 14, weight: .semibold)).monospacedDigit() }
+                Spacer(minLength: 0)
+                if entry.bytes > 0 { Text(Format.bytes(entry.bytes)).font(.system(size: 13, weight: .semibold)).monospacedDigit() }
                 if let undo { Button("Undo") { model.undoTrash(undo.id) }.buttonStyle(PillButton()).disabled(model.changing || model.scanning).accessibilityLabel("Put back \(entry.title)") }
             }
-            .frame(height: 62)
-            if expanded {
-                VStack(alignment: .leading, spacing: 6) { ForEach(entry.skipped, id: \.self) { Text($0).font(.system(size: 13)).foregroundStyle(.secondary).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) } }
-                    .padding(.leading, 47).padding(.bottom, 14).transition(.opacity)
-            }
+            if expanded { ForEach(entry.skipped, id: \.self) { Text($0).font(.system(size: 12)).foregroundStyle(Look.now.dim).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) } }
         }
-        .padding(.horizontal, 15).clipped().card()
+        .padding(.vertical, 7)
     }
 }

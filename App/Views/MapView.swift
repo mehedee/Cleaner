@@ -14,7 +14,7 @@ struct MapView: View {
             bar.zIndex(1)
             ZStack {
                 MapCanvas(level: level, selection: model.mapSelection, act: act)
-                if model.tree == nil { Text(model.scanning ? "Measuring your disk…" : "Run a scan to see the map.").foregroundStyle(.secondary) }
+                if model.tree == nil { Text(model.scanning ? "Measuring your disk…" : "Run a scan to see the map.").foregroundStyle(Look.now.dim) }
                 if model.mapLoading { ProgressView().controlSize(.large) }
             }
             .padding(.horizontal, 22)
@@ -47,12 +47,12 @@ struct MapView: View {
                 ForEach(Array(names.enumerated()), id: \.offset) { index, name in
                     // Long paths keep the start and the last two folders.
                     if index == 0 || index >= names.count - 2 || names.count <= 4 {
-                        if index > 0 { Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary) }
+                        if index > 0 { Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(Look.now.dim) }
                         Button(name) { model.mapGo(Array(model.mapPath.prefix(index))) }.buttonStyle(.plain).lineLimit(1).truncationMode(.middle)
                             .font(.system(size: 14, weight: index == names.count - 1 ? .bold : .regular)).padding(.horizontal, 6).frame(height: 30).contentShape(Rectangle())
                             .layoutPriority(index == names.count - 1 ? 1 : 0)
                     } else if index == 1 {
-                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(Look.now.dim)
                         Menu { ForEach(1..<(names.count - 2), id: \.self) { i in Button(names[i]) { model.mapGo(Array(model.mapPath.prefix(i))) } } } label: { Text("…") }
                             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().padding(.horizontal, 4).accessibilityLabel("Folders in between")
                     }
@@ -86,10 +86,10 @@ struct MapView: View {
                         HStack(spacing: 10) {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(item.path.last!).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
-                                Text(item.path.dropLast().joined(separator: " › ")).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                                Text(item.path.dropLast().joined(separator: " › ")).font(.system(size: 11)).foregroundStyle(Look.now.dim).lineLimit(1).truncationMode(.middle)
                             }
                             Spacer()
-                            Text(Format.bytes(item.bytes)).font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
+                            Text(Format.bytes(item.bytes)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Look.now.dim)
                         }
                         .padding(.horizontal, 12).frame(height: 42).contentShape(Rectangle())
                     }
@@ -98,7 +98,7 @@ struct MapView: View {
             }
             .padding(.vertical, 6)
         }
-        .frame(width: 340, height: min(320, CGFloat(results.count) * 42 + 12)).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .frame(width: 340, height: min(320, CGFloat(results.count) * 42 + 12)).glass(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.separator) }.shadow(color: .black.opacity(0.25), radius: 14, y: 6)
     }
 
@@ -120,10 +120,10 @@ struct MapView: View {
                         if let note = detail.note { Text("· " + note).lineLimit(1) }
                         else if !detail.clean.isEmpty {
                             let safe = detail.clean.allSatisfy { $0.category.safety == .safe }
-                            Text((safe ? "· ✦ " : "· ◇ ") + Format.bytes(detail.clean.reduce(0) { $0 + $1.bytes }) + (safe ? " safe to clean" : " to review")).foregroundStyle(safe ? Color.mint1 : .amber).fontWeight(.semibold).lineLimit(1)
+                            Text((safe ? "· ✦ " : "· ◇ ") + Format.bytes(detail.clean.reduce(0) { $0 + $1.bytes }) + (safe ? " safe to clean" : " to review")).foregroundStyle(safe ? Color.good : .ask).fontWeight(.semibold).lineLimit(1)
                         }
                     }
-                    .font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
+                    .font(.system(size: 12)).foregroundStyle(Look.now.dim).monospacedDigit()
                 }
                 .help(detail.file ?? detail.name)
                 Spacer(minLength: 8)
@@ -136,9 +136,9 @@ struct MapView: View {
                     if !detail.clean.isEmpty { Button("Clean…") { model.review(detail.clean) }.buttonStyle(PillButton(primary: true)).disabled(model.scanning) }
                 }
             } else {
-                Text("Click a block for details. Double-click to look inside.").font(.system(size: 13)).foregroundStyle(.secondary)
+                Text("Click a block for details. Double-click to look inside.").font(.system(size: 13)).foregroundStyle(Look.now.dim)
                 Spacer()
-                HStack(spacing: 5) { Text("✦").foregroundStyle(Color.mint1); Text("Safe to clean"); Text("◇").foregroundStyle(Color.amber).padding(.leading, 8); Text("Review first") }.font(.system(size: 12)).foregroundStyle(.secondary)
+                HStack(spacing: 5) { Text("✦").foregroundStyle(Color.good); Text("Safe to clean"); Text("◇").foregroundStyle(Color.ask).padding(.leading, 8); Text("Review first") }.font(.system(size: 12)).foregroundStyle(Look.now.dim)
                 ByteText(model.mapNode(model.mapPath)?.bytes ?? 0).font(.system(size: 14, weight: .semibold)).padding(.leading, 8)
             }
         }
@@ -173,9 +173,9 @@ struct SearchField: View {
     let prompt: String
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+            Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundStyle(Look.now.dim)
             TextField(prompt, text: $text).textFieldStyle(.plain).font(.system(size: 13))
-            if !text.isEmpty { Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.buttonStyle(.plain).accessibilityLabel("Clear search") }
+            if !text.isEmpty { Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Look.now.dim) }.buttonStyle(.plain).accessibilityLabel("Clear search") }
         }
         .padding(.horizontal, 11).frame(height: 32).background(.primary.opacity(0.08), in: Capsule())
     }

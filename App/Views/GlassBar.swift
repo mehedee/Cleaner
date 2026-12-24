@@ -62,18 +62,11 @@ struct GlassBar: NSViewRepresentable {
         }
 
         private func makeSegment(_ color: CGColor, radius: CGFloat) -> CALayer {
-            let base = CALayer(), shade = CAGradientLayer()
+            let base = CALayer()
             base.backgroundColor = color
             base.cornerRadius = radius
             base.cornerCurve = .continuous
             base.masksToBounds = true
-            base.borderWidth = 0.75
-            base.borderColor = NSColor.white.withAlphaComponent(0.24).cgColor
-            // Polished: a clear highlight that ends at the middle, then a soft shadow.
-            shade.colors = [0.36, 0.12, 0.0].map { NSColor.white.withAlphaComponent($0).cgColor } + [0.0, 0.22].map { NSColor.black.withAlphaComponent($0).cgColor }
-            shade.locations = [0, 0.48, 0.5, 0.52, 1]
-            shade.frame = CGRect(x: 0, y: 0, width: 4000, height: 100)
-            base.addSublayer(shade)
             return base
         }
 
@@ -89,7 +82,6 @@ struct GlassBar: NSViewRepresentable {
                 guard let segment = segments[part.id] else { continue }
                 let w = max(0, width * part.fraction - 2)
                 segment.frame = CGRect(x: x, y: model.inset, width: w, height: height)
-                segment.sublayers?.first?.frame = CGRect(x: 0, y: 0, width: max(1, bounds.width), height: height)
                 segment.opacity = w < 0.5 ? 0 : (model.highlighted == nil || model.highlighted == part.id ? 1 : 0.3)
                 if w >= 0.5 { x += w + 2 }
             }

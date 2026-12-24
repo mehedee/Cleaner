@@ -6,68 +6,69 @@ extension Color {
     init(_ hex: UInt32, _ alpha: Double = 1) { self.init(.sRGB, red: Double(hex >> 16 & 255) / 255, green: Double(hex >> 8 & 255) / 255, blue: Double(hex & 255) / 255, opacity: alpha) }
 }
 
-/// One finish for the whole app: surfaces, the main button and six muted data colours.
+/// One theme for the whole app: tinted glass that lets a little of the desktop through. Green only ever means safe, and orange review.
 final class Look: Equatable {
-    enum ID: String, CaseIterable, Identifiable { case obsidian, graphite, midnight, porcelain; var id: String { rawValue } }
+    enum ID: String, CaseIterable, Identifiable { case onyx, graphite, cobalt, frost, bloom; var id: String { rawValue } }
     let id: ID, name: String, detail: String, dark: Bool
-    /// The window, top to bottom, and the light falling on it.
-    let base: [Color], light: Color, sheen: Double
+    /// The window's tint, top to bottom, a denser layer behind the page so small text stays readable, and what replaces both without transparency.
+    let glass: [Color], page: Color, solid: Color
     let sidebar: Color, sheet: Color
-    let card: LinearGradient, cardRaised: LinearGradient, rim: LinearGradient
+    let ink: Color, dim: Color, card: Color, raised: Color, line: Color
     /// The main button, top to bottom, with its text.
-    let accent: [Color], onAccent: Color, accentFill: LinearGradient, headline: Color
-    let emerald: Color, sapphire: Color, violet: Color, champagne: Color, clay: Color, steel: Color
+    let accent: [Color], onAccent: Color, focus: Color
+    /// Text colours, then the fills of bars and blocks.
+    let safe: Color, review: Color, safeFill: Color, reviewFill: Color
+    let alert: Color
+    /// Neutral shades for everything that is only a size, strongest first.
+    let tiles: [Color]
+    var accentFill: LinearGradient { LinearGradient(colors: accent, startPoint: .top, endPoint: .bottom) }
 
-    /// Built once each and shared, because every view asks for it.
-    private init(id: ID, name: String, detail: String, dark: Bool, base: [Color], light: Color, sheen: Double, sidebar: Color, sheet: Color, card: [Color], cardRaised: [Color], rim: [Color],
-                 accent: [Color], onAccent: Color, emerald: Color, sapphire: Color, violet: Color, champagne: Color, clay: Color, steel: Color) {
-        func vertical(_ colors: [Color]) -> LinearGradient { LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom) }
-        self.id = id; self.name = name; self.detail = detail; self.dark = dark; self.base = base; self.light = light; self.sheen = sheen; self.sidebar = sidebar; self.sheet = sheet
-        self.card = vertical(card); self.cardRaised = vertical(cardRaised); self.rim = vertical(rim); self.accent = accent; self.onAccent = onAccent
-        self.emerald = emerald; self.sapphire = sapphire; self.violet = violet; self.champagne = champagne; self.clay = clay; self.steel = steel
-        accentFill = vertical(accent); headline = dark ? accent[0] : Color(0x17181B)
+    private init(id: ID, name: String, detail: String, dark: Bool, glass: [Color], page: Color, solid: Color, sidebar: Color, sheet: Color, ink: Color, dim: Color, card: Color, raised: Color, line: Color,
+                 accent: [Color], onAccent: Color, focus: Color, safe: Color, review: Color, safeFill: Color, reviewFill: Color, alert: Color, tiles: [Color]) {
+        self.id = id; self.name = name; self.detail = detail; self.dark = dark; self.glass = glass; self.page = page; self.solid = solid; self.sidebar = sidebar; self.sheet = sheet
+        self.ink = ink; self.dim = dim; self.card = card; self.raised = raised; self.line = line; self.accent = accent; self.onAccent = onAccent; self.focus = focus
+        self.safe = safe; self.review = review; self.safeFill = safeFill; self.reviewFill = reviewFill; self.alert = alert; self.tiles = tiles
     }
     static func == (a: Look, b: Look) -> Bool { a.id == b.id }
-    static func of(_ id: ID) -> Look { switch id { case .obsidian: obsidian; case .graphite: graphite; case .midnight: midnight; case .porcelain: porcelain } }
+    static func of(_ id: ID) -> Look { switch id { case .onyx: onyx; case .graphite: graphite; case .cobalt: cobalt; case .frost: frost; case .bloom: bloom } }
 
-    static let obsidian = Look(id: .obsidian, name: "Obsidian", detail: "Black, high gloss", dark: true,
-        base: [Color(0x17181B), Color(0x0A0B0C), Color(0x040405)], light: Color(0xC9D4E6, 0.12), sheen: 0.055,
-        sidebar: Color(0x000000, 0.34), sheet: Color(0x131417, 0.86),
-        card: [Color(0xFFFFFF, 0.075), Color(0xFFFFFF, 0.028)], cardRaised: [Color(0xFFFFFF, 0.135), Color(0xFFFFFF, 0.06)], rim: [Color(0xFFFFFF, 0.22), Color(0xFFFFFF, 0.05)],
-        accent: [Color(0xFFFFFF), Color(0xC3C8D0)], onAccent: Color(0x0B0C0E),
-        emerald: Color(0x4FC3A1), sapphire: Color(0x5B8DEF), violet: Color(0x8E86E8), champagne: Color(0xD9B77E), clay: Color(0xD27C74), steel: Color(0x8A94A3))
-    static let graphite = Look(id: .graphite, name: "Graphite", detail: "Satin, champagne", dark: true,
-        base: [Color(0x3B3C3F), Color(0x2B2C2E), Color(0x212224)], light: Color(0xE9CF9F, 0.07), sheen: 0,
-        sidebar: Color(0x000000, 0.18), sheet: Color(0x2A2B2D, 0.9),
-        card: [Color(0xFFFFFF, 0.07), Color(0xFFFFFF, 0.045)], cardRaised: [Color(0xFFFFFF, 0.125), Color(0xFFFFFF, 0.09)], rim: [Color(0xFFFFFF, 0.14), Color(0xFFFFFF, 0.06)],
-        accent: [Color(0xEBD2A2), Color(0xC9A567)], onAccent: Color(0x1F1A10),
-        emerald: Color(0x86BDA2), sapphire: Color(0x85A4D6), violet: Color(0xA39BD0), champagne: Color(0xDDBB80), clay: Color(0xCF9080), steel: Color(0x999CA2))
-    static let midnight = Look(id: .midnight, name: "Midnight", detail: "Deep navy, ice", dark: true,
-        base: [Color(0x15244A), Color(0x0B142D), Color(0x060B1B)], light: Color(0x8FB4F5, 0.16), sheen: 0.04,
-        sidebar: Color(0x02050F, 0.34), sheet: Color(0x0E1833, 0.88),
-        card: [Color(0xB9D0FA, 0.09), Color(0xB9D0FA, 0.04)], cardRaised: [Color(0xB9D0FA, 0.16), Color(0xB9D0FA, 0.085)], rim: [Color(0xCFE0FF, 0.24), Color(0xCFE0FF, 0.07)],
-        accent: [Color(0xE3EDFF), Color(0x9DBFF8)], onAccent: Color(0x08122B),
-        emerald: Color(0x5CC7B2), sapphire: Color(0x6E9DF5), violet: Color(0x9A90EE), champagne: Color(0xDCC08C), clay: Color(0xD8857F), steel: Color(0x8796B4))
-    static let porcelain = Look(id: .porcelain, name: "Porcelain", detail: "Warm white, black", dark: false,
-        base: [Color(0xFBFAF8), Color(0xF1EFEC), Color(0xE6E4E0)], light: Color(0xFFFFFF, 0.8), sheen: 0,
-        sidebar: Color(0xFFFFFF, 0.45), sheet: Color(0xFBFAF8, 0.9),
-        card: [Color(0xFFFFFF, 0.95), Color(0xFFFFFF, 0.72)], cardRaised: [Color(0xFFFFFF), Color(0xFFFFFF)], rim: [Color(0x000000, 0.07), Color(0x000000, 0.12)],
-        accent: [Color(0x3C3F45), Color(0x131416)], onAccent: Color(0xFFFFFF),
-        emerald: Color(0x1C8265), sapphire: Color(0x2F62C9), violet: Color(0x6058C2), champagne: Color(0xA67C26), clay: Color(0xB5534A), steel: Color(0x66707E))
+    static let onyx = Look(id: .onyx, name: "Onyx", detail: "Black glass", dark: true,
+        glass: [Color(0x141417, 0.7), Color(0x08080A, 0.74)], page: Color(0x0C0C0E, 0.66), solid: Color(0x131316), sidebar: Color(0x000000, 0.24), sheet: Color(0x1C1C1F, 0.95),
+        ink: Color(0xFFFFFF), dim: Color(0xC3C4CA), card: Color(0xFFFFFF, 0.075), raised: Color(0xFFFFFF, 0.15), line: Color(0xFFFFFF, 0.15), accent: [Color(0xFFFFFF), Color(0xE4E5EA)], onAccent: Color(0x0B0B0D), focus: Color(0x6CB0FF),
+        safe: Color(0x4CD964), review: Color(0xFF9F45), safeFill: Color(0x4CD964), reviewFill: Color(0xFF9F45), alert: Color(0xFF8A80), tiles: [Color(0x8A8B93), Color(0x696A72), Color(0x53545C), Color(0x404148)])
+    static let graphite = Look(id: .graphite, name: "Graphite", detail: "Grey glass, champagne", dark: true,
+        glass: [Color(0x3E3F43, 0.72), Color(0x26272A, 0.78)], page: Color(0x2B2C2F, 0.7), solid: Color(0x2D2E31), sidebar: Color(0x000000, 0.26), sheet: Color(0x2D2E31),
+        ink: Color(0xF7F5F1), dim: Color(0xC9C7C2), card: Color(0xFFFFFF, 0.06), raised: Color(0xFFFFFF, 0.12), line: Color(0xFFFFFF, 0.11), accent: [Color(0xEBD2A2), Color(0xC9A567)], onAccent: Color(0x1F1A10), focus: Color(0x7FA6F2),
+        safe: Color(0x6FD98F), review: Color(0xF5B487), safeFill: Color(0x6FD98F), reviewFill: Color(0xF5B487), alert: Color(0xFF9A90), tiles: [Color(0x8D8F94), Color(0x74767B), Color(0x5F6166), Color(0x4C4E52)])
+    static let cobalt = Look(id: .cobalt, name: "Cobalt", detail: "Deep blue glass", dark: true,
+        glass: [Color(0x11318C, 0.76), Color(0x071652, 0.8)], page: Color(0x091E68, 0.72), solid: Color(0x0F2A80), sidebar: Color(0x000428, 0.3), sheet: Color(0x0E2670, 0.96),
+        ink: Color(0xFFFFFF), dim: Color(0xC8D6FB), card: Color(0xFFFFFF, 0.09), raised: Color(0xFFFFFF, 0.18), line: Color(0xFFFFFF, 0.18), accent: [Color(0xFFFFFF), Color(0xDBE7FF)], onAccent: Color(0x0B2A80), focus: Color(0xA9CCFF),
+        safe: Color(0x5BE37A), review: Color(0xFFAD5C), safeFill: Color(0x5BE37A), reviewFill: Color(0xFFAD5C), alert: Color(0xFFA39A), tiles: [Color(0x7F9DF0), Color(0x4A6CD0), Color(0x3A59B8), Color(0x2D489C)])
+    static let frost = Look(id: .frost, name: "Frost", detail: "Clear white glass", dark: false,
+        glass: [Color(0xFFFFFF, 0.6), Color(0xF6F7FA, 0.64)], page: Color(0xFAFAFC, 0.72), solid: Color(0xF6F7FA), sidebar: Color(0xFFFFFF, 0.36), sheet: Color(0xFFFFFF, 0.95),
+        ink: Color(0x111114), dim: Color(0x494B52), card: Color(0xFFFFFF, 0.66), raised: Color(0x000000, 0.075), line: Color(0x000000, 0.09), accent: [Color(0x1A6DF0), Color(0x0A55CC)], onAccent: Color(0xFFFFFF), focus: Color(0x0A63E0),
+        safe: Color(0x066527), review: Color(0x964100), safeFill: Color(0x2CC05C), reviewFill: Color(0xFF8C1A), alert: Color(0xA8201A), tiles: [Color(0x8E9097), Color(0xA6A8AE), Color(0xBCBEC3), Color(0xD0D1D5)])
+    static let bloom = Look(id: .bloom, name: "Bloom", detail: "Rose glass", dark: false,
+        glass: [Color(0xFFCDDB, 0.7), Color(0xFFBED0, 0.74)], page: Color(0xFFE2EA, 0.8), solid: Color(0xFFE9EE), sidebar: Color(0xFFFFFF, 0.36), sheet: Color(0xFFF7F9, 0.96),
+        ink: Color(0x2A0D17), dim: Color(0x62394A), card: Color(0xFFFFFF, 0.62), raised: Color(0x961446, 0.1), line: Color(0x78143C, 0.13), accent: [Color(0xDD1F5F), Color(0xB50E45)], onAccent: Color(0xFFFFFF), focus: Color(0xC2185B),
+        safe: Color(0x066527), review: Color(0x8F3B00), safeFill: Color(0x2CC05C), reviewFill: Color(0xFF8C1A), alert: Color(0x9C1616), tiles: [Color(0xC98A9C), Color(0xD9A5B3), Color(0xE5BCC7), Color(0xEED1D9)])
 }
 
 /// What the user can change. Saved as soon as it changes.
 @Observable final class Settings {
     static let shared = Settings()
-    enum Theme: String, CaseIterable, Identifiable { case automatic, obsidian, graphite, midnight, porcelain; var id: String { rawValue } }
-    enum AppIcon: String, CaseIterable, Identifiable { case obsidian, graphite, porcelain, midnight, ember; var id: String { rawValue }; var name: String { rawValue.capitalized }; var asset: String { "Icon" + name } }
-    enum IconStyle: String, CaseIterable, Identifiable { case gloss, colour, line; var id: String { rawValue } }
+    enum Theme: String, CaseIterable, Identifiable {
+        case automatic, onyx, graphite, cobalt, frost, bloom
+        var id: String { rawValue }
+        /// Reads a saved choice, including the names used before version 2.
+        init(saved: String?) { self = saved.flatMap { Theme(rawValue: ["obsidian": "onyx", "midnight": "cobalt", "porcelain": "frost"][$0] ?? $0) } ?? .onyx }
+    }
 
     @ObservationIgnored private let store = UserDefaults.standard
 
     var theme: Theme { didSet { store.set(theme.rawValue, forKey: "theme"); applyAppearance() } }
-    var appIcon: AppIcon { didSet { store.set(appIcon.rawValue, forKey: "appIcon"); applyIcon() } }
-    var iconStyle: IconStyle { didSet { store.set(iconStyle.rawValue, forKey: "iconStyle") } }
+    /// Whether scans are remembered, to show what changed.
+    var keepHistory: Bool { didSet { store.set(keepHistory, forKey: "keepHistory") } }
     var scanOnOpen: Bool { didSet { store.set(scanOnOpen, forKey: "scanOnOpen") } }
     /// How long a project must be untouched before its node_modules is offered.
     var unusedDays: Int { didSet { store.set(unusedDays, forKey: "unusedDays") } }
@@ -78,15 +79,15 @@ final class Look: Equatable {
 
     var look: Look {
         switch theme {
-        case .automatic: systemDark ? .obsidian : .porcelain
-        case .obsidian: .obsidian; case .graphite: .graphite; case .midnight: .midnight; case .porcelain: .porcelain
+        case .automatic: systemDark ? .onyx : .frost
+        case .onyx: .onyx; case .graphite: .graphite; case .cobalt: .cobalt; case .frost: .frost; case .bloom: .bloom
         }
     }
 
     private init() {
-        func saved<T: RawRepresentable>(_ key: String, _ other: T) -> T where T.RawValue == String { UserDefaults.standard.string(forKey: key).flatMap(T.init) ?? other }
         func number(_ key: String, _ allowed: [Int], _ other: Int) -> Int { let value = UserDefaults.standard.integer(forKey: key); return allowed.contains(value) ? value : other }
-        theme = saved("theme", .obsidian); appIcon = saved("appIcon", .obsidian); iconStyle = saved("iconStyle", .gloss)
+        theme = Theme(saved: UserDefaults.standard.string(forKey: "theme"))
+        keepHistory = UserDefaults.standard.object(forKey: "keepHistory") as? Bool ?? true
         scanOnOpen = UserDefaults.standard.object(forKey: "scanOnOpen") as? Bool ?? true
         unusedDays = number("unusedDays", Self.days, 90); largeMinimum = number("largeMinimum", Self.sizes, 100_000_000); memorySeconds = number("memorySeconds", Self.seconds, 2)
     }
@@ -94,7 +95,7 @@ final class Look: Equatable {
 
     /// Called once the app object exists.
     func begin() {
-        applyAppearance(); applyIcon()
+        applyAppearance()
         watch = NSApp.observe(\.effectiveAppearance, options: [.initial]) { _, _ in MainActor.assumeIsolated { Settings.shared.readSystem() } }
     }
     private func readSystem() {
@@ -106,8 +107,6 @@ final class Look: Equatable {
         app.appearance = theme == .automatic ? nil : NSAppearance(named: look.dark ? .darkAqua : .aqua)
         readSystem()
     }
-    /// Changes the Dock icon while Cleaner is open. The file in Applications is never touched, because that would break its signature.
-    private func applyIcon() { NSApp?.applicationIconImage = NSImage(named: appIcon.asset) }
 }
 
 extension Look { static var now: Look { Settings.shared.look } }

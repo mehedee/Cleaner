@@ -1,22 +1,17 @@
 import AppKit
 import SwiftUI
 
-/// Glossy surfaces, painted once and then stretched by the GPU. Painting these gradients again for every frame
+/// Surfaces, painted once and then stretched by the GPU. Painting these gradients again for every frame
 /// of a movement took more than half of the main thread's time.
 enum Plate {
     private struct Key: Hashable { let look: Look.ID, name: String, radius: CGFloat, height: CGFloat }
     private static var made: [Key: NSImage] = [:]
 
     static func card(_ radius: CGFloat, raised: Bool) -> some View {
-        surface(raised ? "raised" : "card", radius, 62) { look, shape in shape.fill(raised ? look.cardRaised : look.card).overlay { shape.strokeBorder(look.rim, lineWidth: 0.75) } }
+        surface(raised ? "raised" : "card", radius, 62) { look, shape in shape.fill(raised ? look.raised : look.card).overlay { shape.strokeBorder(look.line, lineWidth: 0.75) } }
     }
-    static func rim(_ radius: CGFloat) -> some View { surface("rim", radius, max(62, radius * 3)) { look, shape in shape.strokeBorder(look.rim, lineWidth: 0.75) } }
-    static func tab() -> some View {
-        surface("tab", 10, 36) { look, shape in
-            let ink = look.dark ? Color.white : .black
-            return shape.fill(LinearGradient(colors: [ink.opacity(0.19), ink.opacity(0.09)], startPoint: .top, endPoint: .bottom)).overlay { shape.strokeBorder(look.rim, lineWidth: 0.75) }
-        }
-    }
+    static func rim(_ radius: CGFloat) -> some View { surface("rim", radius, max(62, radius * 3)) { look, shape in shape.strokeBorder(look.line, lineWidth: 0.75) } }
+    static func tab() -> some View { surface("tab", 10, 36) { look, shape in shape.fill(look.raised).overlay { shape.strokeBorder(look.line, lineWidth: 0.75) } } }
     static func button(_ height: CGFloat) -> some View {
         surface("button", height / 2, height, style: .circular) { look, shape in shape.fill(look.accentFill).overlay { shape.strokeBorder(.white.opacity(look.dark ? 0.7 : 0.22), lineWidth: 0.75) } }
     }

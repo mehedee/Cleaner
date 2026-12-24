@@ -9,6 +9,17 @@ struct AppIcon: View {
     var body: some View {
         Image(nsImage: Self.icon(path)).resizable().interpolation(.high).frame(width: size, height: size).accessibilityHidden(true)
     }
+    private static var owners: [String: String?] = [:]
+    /// The app a cache belongs to, when it is installed.
+    static func owner(of item: CleanItem) -> String? {
+        guard item.category.part == .apps || item.category.part == .hidden else { return nil }
+        if let known = owners[item.id] { return known }
+        let name = String(item.name.prefix { $0 != "," && $0 != "(" }).trimmingCharacters(in: .whitespaces)
+        let found = item.owners.lazy.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0)?.path }.first
+            ?? ["/Applications/\(name).app"].first { FileManager.default.fileExists(atPath: $0) }
+        owners[item.id] = .some(found)
+        return found
+    }
     private static func icon(_ path: String) -> NSImage {
         if let image = cache[path] { return image }
         let image = NSWorkspace.shared.icon(forFile: path)
@@ -44,7 +55,7 @@ struct AppsView: View {
             ScrollView {
                 LazyVStack(spacing: 8) {
                     ForEach(list) { row($0).transition(.opacity.combined(with: .offset(x: -40))) }
-                    if list.isEmpty { Text(model.apps.isEmpty ? "Looking for apps…" : "No app has that name.").foregroundStyle(.secondary).padding(.top, 90) }
+                    if list.isEmpty { Text(model.apps.isEmpty ? "Looking for apps…" : "No app has that name.").foregroundStyle(Look.now.dim).padding(.top, 90) }
                 }
                 .padding(.horizontal, 24).padding(.bottom, 24)
             }
@@ -56,7 +67,7 @@ struct AppsView: View {
             AppIcon(path: app.path)
             VStack(alignment: .leading, spacing: 2) {
                 Text(app.name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                Text(detail(app)).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+                Text(detail(app)).font(.system(size: 13)).foregroundStyle(Look.now.dim).lineLimit(1)
             }
             Spacer()
             if app.bytes > 0 { Text(Format.bytes(total(app))).font(.system(size: 14, weight: .semibold)).monospacedDigit() } else { ProgressView().controlSize(.mini) }
@@ -88,7 +99,7 @@ struct UninstallSheet: View {
                 AppIcon(path: app.path, size: 52)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(.system(size: 21, weight: .bold)).lineLimit(2).accessibilityAddTraits(.isHeader)
-                    Text(subtitle).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(subtitle).foregroundStyle(Look.now.dim).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
             }
@@ -96,7 +107,7 @@ struct UninstallSheet: View {
             else {
                 switch state.stage {
                 case .choose: choices
-                case .working: HStack(spacing: 10) { ProgressView().controlSize(.small); Text("Moving to the Trash…").foregroundStyle(.secondary) }.frame(maxWidth: .infinity, minHeight: 60)
+                case .working: HStack(spacing: 10) { ProgressView().controlSize(.small); Text("Moving to the Trash…").foregroundStyle(Look.now.dim) }.frame(maxWidth: .infinity, minHeight: 60)
                 case .finder: finder
                 case .done: problems
                 }
@@ -134,7 +145,7 @@ struct UninstallSheet: View {
             HStack(spacing: 12) {
                 CheckMark(state: .on).opacity(0.45)
                 Text("The app").font(.system(size: 14, weight: .semibold)); Spacer()
-                Text(Format.bytes(app.bytes)).monospacedDigit().foregroundStyle(.secondary)
+                Text(Format.bytes(app.bytes)).monospacedDigit().foregroundStyle(Look.now.dim)
             }
             .frame(height: 40).padding(.trailing, 22)
             if let found = state.footprint {
@@ -142,10 +153,10 @@ struct UninstallSheet: View {
                     VStack(spacing: 0) { ForEach(Leftover.Kind.allCases, id: \.self) { kind in group(kind, found.items.filter { $0.kind == kind }) } }
                 }
                 .frame(height: min(state.isOpen || app.cask != nil || !found.notes.isEmpty ? 160 : 230, height(found))).scrollBounceBehavior(.basedOnSize)
-            } else { HStack(spacing: 10) { ProgressView().controlSize(.small); Text("Looking for its files…").foregroundStyle(.secondary); Spacer() }.frame(height: 40) }
+            } else { HStack(spacing: 10) { ProgressView().controlSize(.small); Text("Looking for its files…").foregroundStyle(Look.now.dim); Spacer() }.frame(height: 40) }
         }
         .padding(.horizontal, 14).padding(.vertical, 4).background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        ForEach(state.footprint?.notes ?? [], id: \.self) { Label($0, systemImage: "info.circle").font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+        ForEach(state.footprint?.notes ?? [], id: \.self) { Label($0, systemImage: "info.circle").font(.system(size: 12)).foregroundStyle(Look.now.dim).fixedSize(horizontal: false, vertical: true) }
         if let cask = app.cask { brew(cask, "Installed with Homebrew. To tidy Homebrew's list too, run this afterwards:", "brew uninstall --cask --force \(cask)") }
         if state.isOpen {
             HStack { Label("\(app.name) is running.", systemImage: "exclamationmark.circle.fill").foregroundStyle(.primary); Spacer()
@@ -170,8 +181,8 @@ struct UninstallSheet: View {
         let on = state.keep == keep
         return Button { model.keepData(keep) } label: {
             HStack(spacing: 12) {
-                ZStack { Circle().strokeBorder(on ? Color.action : .primary.opacity(0.4), lineWidth: on ? 6 : 1.5) }.frame(width: 20, height: 20)
-                VStack(alignment: .leading, spacing: 1) { Text(title).font(.system(size: 14, weight: .semibold)); Text(detail).font(.system(size: 12)).foregroundStyle(.secondary) }
+                ZStack { Circle().strokeBorder(on ? Look.now.focus : .primary.opacity(0.4), lineWidth: on ? 6 : 1.5) }.frame(width: 20, height: 20)
+                VStack(alignment: .leading, spacing: 1) { Text(title).font(.system(size: 14, weight: .semibold)); Text(detail).font(.system(size: 12)).foregroundStyle(Look.now.dim) }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 14).frame(height: 54).background(.primary.opacity(on ? 0.1 : 0.04), in: RoundedRectangle(cornerRadius: 14, style: .continuous)).contentShape(Rectangle())
@@ -188,10 +199,10 @@ struct UninstallSheet: View {
                 Button { FrameRate.boost(); withAnimation(Motion.move) { if open { expanded.remove(kind) } else { expanded.insert(kind) } } } label: {
                     HStack(spacing: 8) {
                         Text(name(kind)).font(.system(size: 14, weight: .semibold))
-                        if unsure > 0 { Text("\(unsure) not sure").font(.system(size: 12)).foregroundStyle(.secondary) }
+                        if unsure > 0 { Text("\(unsure) not sure").font(.system(size: 12)).foregroundStyle(Look.now.dim) }
                         Spacer()
-                        Text(Format.bytes(total(items))).monospacedDigit().foregroundStyle(.secondary)
-                        Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary).rotationEffect(.degrees(open ? 90 : 0)).frame(width: 14)
+                        Text(Format.bytes(total(items))).monospacedDigit().foregroundStyle(Look.now.dim)
+                        Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(Look.now.dim).rotationEffect(.degrees(open ? 90 : 0)).frame(width: 14)
                     }
                     .contentShape(Rectangle())
                 }
@@ -205,10 +216,10 @@ struct UninstallSheet: View {
                             CheckMark(state: state.picked.contains(item.id) ? .on : .off)
                             VStack(alignment: .leading, spacing: 0) {
                                 Text((item.path as NSString).lastPathComponent).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
-                                Text((item.certain ? "" : "Not sure, only the name matches · ") + (item.path as NSString).deletingLastPathComponent.replacingOccurrences(of: model.home, with: "~")).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                                Text((item.certain ? "" : "Not sure, only the name matches · ") + (item.path as NSString).deletingLastPathComponent.replacingOccurrences(of: model.home, with: "~")).font(.system(size: 11)).foregroundStyle(Look.now.dim).lineLimit(1).truncationMode(.middle)
                             }
                             Spacer()
-                            Text(Format.bytes(item.bytes)).font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
+                            Text(Format.bytes(item.bytes)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Look.now.dim)
                         }
                         .padding(.leading, 18).padding(.trailing, 22).frame(height: 38).contentShape(Rectangle())
                     }
@@ -227,14 +238,14 @@ struct UninstallSheet: View {
         if app.protection == .services, !app.services.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Background parts").font(.system(size: 13, weight: .semibold))
-                ForEach(app.services.prefix(6), id: \.self) { Text($0).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
-                if app.services.count > 6 { Text("and \(app.services.count - 6) more").font(.system(size: 12)).foregroundStyle(.secondary) }
+                ForEach(app.services.prefix(6), id: \.self) { Text($0).font(.system(size: 12)).foregroundStyle(Look.now.dim).lineLimit(1).truncationMode(.middle) }
+                if app.services.count > 6 { Text("and \(app.services.count - 6) more").font(.system(size: 12)).foregroundStyle(Look.now.dim) }
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(14).background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         if app.protection == .services {
             if let cask = app.cask { brew(cask, "Homebrew installed it and can remove it, with its background parts:", "brew uninstall --cask \(cask)") }
-            else { Text("Look for Uninstall in the app's menus or settings, or on the maker's website.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            else { Text("Look for Uninstall in the app's menus or settings, or on the maker's website.").foregroundStyle(Look.now.dim).fixedSize(horizontal: false, vertical: true) }
         }
         HStack(spacing: 8) { Spacer(); finderButton; Button("Done") { model.dismiss() }.buttonStyle(PillButton(primary: true)).keyboardShortcut(.defaultAction) }
     }
@@ -251,7 +262,7 @@ struct UninstallSheet: View {
     }
 
     @ViewBuilder private var problems: some View {
-        ScrollView { VStack(alignment: .leading, spacing: 8) { ForEach(state.problems, id: \.self) { Text($0).font(.system(size: 13)).foregroundStyle(.secondary).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) } } }
+        ScrollView { VStack(alignment: .leading, spacing: 8) { ForEach(state.problems, id: \.self) { Text($0).font(.system(size: 13)).foregroundStyle(Look.now.dim).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) } } }
             .frame(height: min(180, CGFloat(state.problems.count) * 40))
         HStack(spacing: 8) { Spacer()
             if state.moved { Button("Undo") { model.undoTrash(); model.dismiss() }.buttonStyle(PillButton()) }
@@ -263,7 +274,7 @@ struct UninstallSheet: View {
 
     private func brew(_ cask: String, _ text: String, _ command: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(text).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(text).font(.system(size: 12)).foregroundStyle(Look.now.dim).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Text(command).font(.system(size: 12, design: .monospaced)).textSelection(.enabled).lineLimit(1).truncationMode(.middle); Spacer()
                 Button { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(command, forType: .string) } label: { Image(systemName: "doc.on.doc") }.buttonStyle(.plain).help("Copy").accessibilityLabel("Copy command")

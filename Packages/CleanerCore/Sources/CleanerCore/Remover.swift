@@ -29,9 +29,16 @@ public enum RemovalError: Error, Equatable, LocalizedError {
 /// The only code in the app that deletes anything. It re-checks every path when it runs and refuses anything outside the list below.
 public struct Remover: Sendable {
     public let home: String
-    /// The per-user temporary folder, fully resolved. The only place outside the home folder anything is deleted from.
+    /// The per-user temporary folder, fully resolved. Outside the home folder, things are only deleted from here and from the compiler cache beside it.
     public let temp: String?
-    public init(home: String, temp: String? = nil) { self.home = home; self.temp = temp }
+    let holders: @Sendable ([String]) -> [String: Set<String>]?
+    public init(home: String, temp: String? = nil) { self.init(home: home, temp: temp, holders: OpenFiles.holders) }
+    init(home: String, temp: String? = nil, holders: @escaping @Sendable ([String]) -> [String: Set<String>]?) { self.home = home; self.temp = temp; self.holders = holders }
+
+    /// Throws when a program has something open in `folder`, or when that cannot be told.
+    private func checkUnused(_ folder: String) throws {
+        guard let open = holders([folder]), open.isEmpty else { throw RemovalError.inUse }
+    }
 
     /// Folders whose direct children may be deleted.
     static let parents: [CategoryID: [String]] = [
@@ -53,6 +60,12 @@ public struct Remover: Sendable {
             guard Catalog.isAbandoned(temp, name), !(OpenFiles.names(in: temp)?.contains(name) ?? true) else { throw RemovalError.inUse }
             return
         }
+        if item.category == .compiler {
+            guard let cache = HiddenStorage.compilerCache(temp: temp), item.path == cache, item.removal == .delete else { throw RemovalError.notAllowed }
+            try checkUnused(cache)
+            close(try openPlace(cache).parent)
+            return
+        }
         let prefix = home + "/"
         guard home.count > 1, item.path.hasPrefix(prefix), item.category != .docker else { throw RemovalError.notAllowed }
         let relative = String(item.path.dropFirst(prefix.count))
@@ -67,6 +80,18 @@ public struct Remover: Sendable {
         case (_, .simulator): throw RemovalError.notAllowed
         case (.packages, _):
             guard Catalog.packageCaches.contains(where: { $0.1 == relative }) else { throw RemovalError.notAllowed }
+            if Catalog.runFrom.contains(relative) { try checkUnused(item.path) }
+        case (.hidden, _), (.offline, _),
+             (.logs, _) where relative.hasPrefix(HiddenStorage.support + "/"),
+             (.temporary, _) where relative.hasPrefix(HiddenStorage.support + "/"):
+            if let container = HiddenStorage.container(relative) {
+                guard container.category == item.category else { throw RemovalError.notAllowed }
+                try checkUnused(home + "/" + container.folder)
+            } else {
+                guard let place = HiddenStorage.place(relative, home: home), place.category == item.category else { throw RemovalError.notAllowed }
+                if Self.hasLiveLock(home + "/" + place.app) { throw RemovalError.inUse }
+                try checkUnused(home + "/" + place.app)
+            }
         case (.temporary, _):
             guard Catalog.toolCaches.contains(where: { $0.1 == relative }) else { throw RemovalError.notAllowed }
         case (.appCaches, _) where parts.count == 4 && relative.hasPrefix("Library/Application Support/"):
@@ -92,6 +117,8 @@ public struct Remover: Sendable {
         /// False when some files could not be removed or the user pressed Stop.
         public let complete: Bool
         public var error: RemovalError?
+        /// True once anything at all was removed for good.
+        public var touched = false
     }
 
     /// Deletes the item and reports the bytes removed. `stop` is checked between files.
@@ -107,18 +134,9 @@ public struct Remover: Sendable {
             guard lstat(item.path, &s) != 0, errno == ENOENT else { throw RemovalError.tool("Xcode could not delete this simulator") }
             return Outcome(bytes: size, complete: true)
         }
-        let parts: [Substring], parent: Int32
-        if let temp, item.path.hasPrefix(temp + "/") {
-            parts = [item.path.dropFirst(temp.count + 1)]
-            parent = open(temp, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-            guard parent >= 0 else { throw RemovalError.system(errno) }
-        } else {
-            parts = item.path.dropFirst(home.count + 1).split(separator: "/", omittingEmptySubsequences: false)
-            parent = try openParent(of: parts)
-        }
+        let (parent, name) = try openPlace(item.path)
         defer { close(parent) }
         var info = stat()
-        let name = String(parts.last!)
         guard fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw RemovalError.last }
         // A disk attached at this very spot is not part of the cache.
         var above = stat()
@@ -126,14 +144,36 @@ public struct Remover: Sendable {
         // Caches get rebuilt in place all the time. Anything that needs a decision must still be what was shown.
         if item.category.safety != .safe { guard let shown = item.identity, shown == FileIdentity(info) else { throw RemovalError.changed } }
         var run = Run(device: above.st_dev, personal: item.category == .trash, stop: stop)
+        let entry = Unfinished(item: item, staged: run.staged, identity: FileIdentity(info))
+        note(entry)
+        // The record only stays when something is still under the private name.
+        defer { var rest = stat(); if fstatat(parent, run.staged, &rest, AT_SYMLINK_NOFOLLOW) != 0, errno == ENOENT { forget(entry) } }
         try run.start(parent, name, info)
-        if let error = run.firstError, run.bytes == 0 { throw error }
-        return Outcome(bytes: run.bytes, complete: run.firstError == nil && !stop(), error: run.firstError)
+        if let error = run.firstError, !run.touched { throw error }
+        return Outcome(bytes: run.bytes, complete: run.firstError == nil && !stop(), error: run.firstError, touched: run.touched)
+    }
+
+    /// The opened folder that holds `path`, and the name inside it.
+    func openPlace(_ path: String) throws -> (parent: Int32, name: String) {
+        func parts(_ base: String) -> [Substring] { path.dropFirst(base.count + 1).split(separator: "/", omittingEmptySubsequences: false) }
+        if let temp, path == HiddenStorage.compilerCache(temp: temp) {
+            let base = String(temp.dropLast(2)), rest = parts(base)
+            return (try openParent(of: rest, from: base), String(rest.last!))
+        }
+        if let temp, path.hasPrefix(temp + "/") {
+            let parent = open(temp, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard parent >= 0 else { throw RemovalError.system(errno) }
+            return (parent, String(path.dropFirst(temp.count + 1)))
+        }
+        guard home.count > 1, path.hasPrefix(home + "/") else { throw RemovalError.notAllowed }
+        let rest = parts(home)
+        guard !rest.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else { throw RemovalError.notAllowed }
+        return (try openParent(of: rest), String(rest.last!))
     }
 
     /// Opens each folder from the home folder down without following links, so a swapped-in link cannot redirect a delete.
-    func openParent(of parts: [Substring]) throws -> Int32 {
-        var fd = open(home, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+    func openParent(of parts: [Substring], from base: String? = nil) throws -> Int32 {
+        var fd = open(base ?? home, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
         guard fd >= 0 else { throw RemovalError.system(errno) }
         var base = stat()
         fstat(fd, &base)
@@ -157,18 +197,19 @@ public struct Remover: Sendable {
         return kill(pid, 0) == 0 || errno == EPERM
     }
 
-    private struct Run {
+    struct Run {
         let device: dev_t
         /// The Trash holds the user's own files, so each one is checked under a private name, at more than twice the time.
         /// Files inside caches and dependencies can be made again and are checked in place.
         let personal: Bool
         let stop: () -> Bool
         var bytes: Int64 = 0
+        var touched = false
         var firstError: RemovalError?
         /// The folders being worked in, outermost first.
         private var trail: [(parent: Int32, name: String, identity: FileIdentity)] = []
         private var moved = false
-        private let staged = ".cleaner-" + UUID().uuidString
+        let staged = Remover.prefix + UUID().uuidString
 
         init(device: dev_t, personal: Bool, stop: @escaping @Sendable () -> Bool) { self.device = device; self.personal = personal; self.stop = stop }
 
@@ -191,18 +232,19 @@ public struct Remover: Sendable {
                 let code = errno
                 throw putBack(parent, name) ?? .system(code)
             }
+            touched = true
             if info.st_nlink <= 1 { bytes += Int64(info.st_blocks) * 512 }
         }
 
         /// Everything below an opened folder is reached through that folder, so a folder swapped in under the same name is never entered.
-        private mutating func erase(_ parent: Int32, _ name: String, _ info: stat) {
+        mutating func erase(_ parent: Int32, _ name: String, _ info: stat) {
             if stop() { return }
             guard info.st_dev == device else { note(.otherVolume); return }
             guard info.st_mode & S_IFMT == S_IFDIR else {
                 if personal {
                     do { try eraseFile(parent, name, info) } catch { note(error as? RemovalError ?? .changed) }
                 } else if Self.identity(parent, name) != FileIdentity(info) || !inPlace() { note(.changed) }
-                else if unlinkat(parent, name, 0) == 0 { if info.st_nlink <= 1 { bytes += Int64(info.st_blocks) * 512 } } else { note(.system(errno)) }
+                else if unlinkat(parent, name, 0) == 0 { touched = true; if info.st_nlink <= 1 { bytes += Int64(info.st_blocks) * 512 } } else { note(.system(errno)) }
                 return
             }
             var fd = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)

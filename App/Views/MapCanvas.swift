@@ -59,20 +59,16 @@ struct MapLevel {
 
     static func tiles(_ model: AppModel, _ path: [String], aspect: CGFloat) -> [Tile] {
         guard let node = model.mapNode(path) else { return [] }
-        let hues: [NSColor] = [.init(.indigo1), .init(.sky), .init(.amber), .init(.coral), .init(.mint1), .init(.slate)], slate = NSColor(.slate)
-        func color(_ name: String, _ index: Int) -> NSColor {
-            if path.isEmpty { return ["Home": NSColor(.coral), "Applications": NSColor(.sky)][name] ?? slate }
-            if path == ["Home"] { return name == "Library" ? NSColor(.amber) : name.hasPrefix(".") ? slate : AppModel.projectFolders.contains(name) ? NSColor(.indigo1) : name == "Applications" ? NSColor(.sky) : NSColor(.coral) }
-            return hues[index % hues.count]
-        }
+        // Neutral, so the only colour on the map is what can go.
+        func color(_ index: Int) -> NSColor { NSColor(.shade(min(3, index + 1))) }
         let marks = model.mapCleanable(path), limit = path.last == AppModel.small ? 80 : AppModel.shownTiles
         var list = node.children.prefix(limit).enumerated().map { i, child in
-            var tile = Tile(path: path + [child.name], bytes: child.bytes, color: color(child.name, i), opens: !child.children.isEmpty, clean: marks.safe[[child.name]] ?? 0, review: marks.review[[child.name]] ?? 0)
+            var tile = Tile(path: path + [child.name], bytes: child.bytes, color: color(i), opens: !child.children.isEmpty, clean: marks.safe[[child.name]] ?? 0, review: marks.review[[child.name]] ?? 0)
             tile.inner = child.children.prefix(14).filter { $0.bytes > child.bytes / 60 }.map { Tile(path: path + [child.name, $0.name], bytes: $0.bytes, color: tile.color, opens: !$0.children.isEmpty, clean: marks.safe[[child.name, $0.name]] ?? 0, review: marks.review[[child.name, $0.name]] ?? 0) }
             return tile
         }
         let rest = node.bytes - list.reduce(0) { $0 + $1.bytes }
-        if rest > node.bytes / 500, path.last != AppModel.small { list.append(Tile(path: path + [AppModel.small], bytes: rest, color: slate, opens: model.mapFile(path) != nil)) }
+        if rest > node.bytes / 500, path.last != AppModel.small { list.append(Tile(path: path + [AppModel.small], bytes: rest, color: color(3), opens: model.mapFile(path) != nil)) }
         return Treemap.layout(list.filter { $0.bytes > 0 }.sorted { $0.bytes > $1.bytes }, aspect: aspect)
     }
 }
@@ -199,8 +195,8 @@ struct MapCanvas: NSViewRepresentable {
         private func frame(_ inner: Tile, in area: CGRect) -> CGRect { CGRect(x: area.minX + inner.rect.minX * area.width, y: area.minY + inner.rect.minY * area.height, width: inner.rect.width * area.width, height: inner.rect.height * area.height).shrunk(1.5) }
 
         private func draw() -> CALayer {
-            let holder = CALayer(), dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua, scale = window?.backingScaleFactor ?? 2
-            let ink = (dark ? NSColor.white : NSColor(white: 0.08, alpha: 1)), mint = dark ? NSColor(srgbRed: 0.62, green: 1, blue: 0.87, alpha: 1) : NSColor(srgbRed: 0, green: 0.33, blue: 0.25, alpha: 1), gold = dark ? NSColor(srgbRed: 1, green: 0.89, blue: 0.66, alpha: 1) : NSColor(srgbRed: 0.36, green: 0.24, blue: 0, alpha: 1)
+            let holder = CALayer(), scale = window?.backingScaleFactor ?? 2
+            let look = Look.now, plain = NSColor(look.dark ? .white : look.ink), onGreen = NSColor(srgbRed: 0.031, green: 0.129, blue: 0.059, alpha: 1), green = NSColor(look.safeFill).cgColor
             func text(_ value: String, _ size: CGFloat, _ weight: NSFont.Weight, _ color: NSColor, _ frame: CGRect, right: Bool = false) -> CATextLayer {
                 let layer = CATextLayer()
                 let style: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight), .foregroundColor: color]
@@ -218,23 +214,34 @@ struct MapCanvas: NSViewRepresentable {
             }
             CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
             holder.anchorPoint = .zero; holder.frame = bounds
-            let strong: CGFloat = dark ? 0.62 : 0.5
+            /// Fills the share that is safe to clean from the bottom up, but never behind the title. Returns the title's colour.
+            func fill(_ block: CALayer, _ tile: Tile, title: CGFloat) -> NSColor {
+                let share = CGFloat(tile.clean) / CGFloat(max(1, tile.bytes)), size = block.bounds.size
+                if share > 0.9 { block.backgroundColor = green; return onGreen }
+                if share > 0 {
+                    let part = CALayer(), height = min(max(3, size.height * share), max(3, size.height - title))
+                    part.backgroundColor = green; part.frame = CGRect(x: 0, y: size.height - height, width: size.width, height: height)
+                    block.addSublayer(part)
+                }
+                return plain
+            }
             for i in tiles.indices {
                 let tile = tiles[i], f = frame(tile)
                 guard f.width > 0.5, f.height > 0.5 else { continue }
-                let block = CAGradientLayer()
+                let block = CALayer()
                 block.frame = f
-                block.colors = [tile.color.withAlphaComponent(strong).cgColor, tile.color.withAlphaComponent(strong - 0.18).cgColor]
-                block.startPoint = .zero; block.endPoint = CGPoint(x: 1, y: 1)
+                block.backgroundColor = tile.color.cgColor; block.masksToBounds = true
                 block.cornerRadius = min(12, f.width / 4, f.height / 4); block.cornerCurve = .continuous
-                block.borderWidth = 0.75; block.borderColor = NSColor.white.withAlphaComponent(dark ? 0.2 : 0.5).cgColor
-                let free = tile.clean > 0 ? tile.clean : tile.review, tone = tile.clean > 0 ? mint : gold
+                block.borderWidth = 0.75; block.borderColor = NSColor(look.line).cgColor
+                let free = tile.clean > 0 ? tile.clean : tile.review, split = !tile.inner.isEmpty && inside(f) != nil
+                // With a second level on show, its own blocks carry the green.
+                let ink = split && tile.clean * 10 <= tile.bytes * 9 ? plain : fill(block, tile, title: f.height > 46 ? 44 : 26), tone = ink
                 holder.addSublayer(block)
                 if f.width > 44, f.height > 28 {
                     block.addSublayer(text(tile.name, f.width > 80 ? 13.5 : 11.5, .semibold, ink, CGRect(x: 10, y: 6, width: f.width - 18, height: 18)))
                     if f.height > 46 {
                         let size = Format.bytes(tile.bytes), mark = free > 0 && f.width > 150
-                        block.addSublayer(text(size, 12.5, .regular, ink.withAlphaComponent(0.82), CGRect(x: 10, y: 24, width: f.width - 18, height: 17)))
+                        block.addSublayer(text(size, 12.5, .regular, ink.withAlphaComponent(0.9), CGRect(x: 10, y: 24, width: f.width - 18, height: 17)))
                         if mark { block.addSublayer(text("\(tile.mark) \(Format.bytes(free))", 12.5, .semibold, tone, CGRect(x: 76, y: 24, width: f.width - 84, height: 17), right: true)) }
                         else if free > 0, f.width > 84 { block.addSublayer(text(tile.mark, 12.5, .semibold, tone, CGRect(x: f.width - 22, y: 24, width: 14, height: 17))) }
                     } else if free > 0, f.width > 90 { block.addSublayer(text(tile.mark, 12, .semibold, tone, CGRect(x: f.width - 20, y: 7, width: 14, height: 16))) }
@@ -252,13 +259,14 @@ struct MapCanvas: NSViewRepresentable {
                     guard g.width > 3, g.height > 3 else { continue }
                     let cell = CALayer()
                     cell.frame = g.offsetBy(dx: -f.minX, dy: -f.minY)
-                    cell.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.11 : 0.3).cgColor
+                    cell.backgroundColor = (look.dark ? NSColor.black.withAlphaComponent(0.2) : NSColor.white.withAlphaComponent(0.34)).cgColor; cell.masksToBounds = true
+                    let ink = tile.clean * 10 > tile.bytes * 9 ? onGreen : fill(cell, child, title: g.height > 36 ? 33 : 20)
                     cell.cornerRadius = min(6, g.width / 4, g.height / 4); cell.cornerCurve = .continuous
                     block.addSublayer(cell)
                     if g.width > 54, g.height > 20 {
-                        cell.addSublayer(text((child.mark.isEmpty ? "" : child.mark + " ") + child.name, 11, .medium, child.clean > 0 ? mint : child.review > 0 ? gold : ink.withAlphaComponent(0.9), CGRect(x: 6, y: 3, width: g.width - 10, height: 14)))
-                        if g.height > 36 { cell.addSublayer(text(Format.bytes(child.bytes), 10.5, .regular, ink.withAlphaComponent(0.72), CGRect(x: 6, y: 17, width: g.width - 10, height: 14))) }
-                    } else if !child.mark.isEmpty, g.width > 13, g.height > 13 { cell.addSublayer(text(child.mark, 9.5, .medium, child.clean > 0 ? mint : gold, CGRect(x: g.width / 2 - 5, y: g.height / 2 - 6, width: 11, height: 12))) }
+                        cell.addSublayer(text((child.mark.isEmpty ? "" : child.mark + " ") + child.name, 11, .medium, ink, CGRect(x: 6, y: 3, width: g.width - 10, height: 14)))
+                        if g.height > 36 { cell.addSublayer(text(Format.bytes(child.bytes), 10.5, .regular, ink.withAlphaComponent(0.88), CGRect(x: 6, y: 17, width: g.width - 10, height: 14))) }
+                    } else if !child.mark.isEmpty, g.width > 13, g.height > 13 { cell.addSublayer(text(child.mark, 9.5, .medium, ink, CGRect(x: g.width / 2 - 5, y: g.height / 2 - 6, width: 11, height: 12))) }
                 }
             }
             return holder
@@ -294,7 +302,7 @@ struct MapCanvas: NSViewRepresentable {
                 mark.frame = f
                 mark.cornerRadius = min(path?.count == (level?.path.count ?? 0) + 1 ? 12 : 6, f.width / 4, f.height / 4)
                 if mark === glow { glow.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.13 : 0.22).cgColor }
-                else { ring.borderColor = (dark ? NSColor.white : NSColor(.action)).cgColor }
+                else { ring.borderColor = NSColor(Look.now.ink).cgColor }
             }
         }
 

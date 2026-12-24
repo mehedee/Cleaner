@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<defs><linearGradient id="f" gradientUnits="userSpaceOnUse" x1="0" y1="190" x2="0" y2="476"><stop offset="0" stop-color="#ffc02e"/><stop offset="1" stop-color="#ff3b30"/></linearGradient></defs>
+<g transform="translate(512 512) scale(1.2427) translate(-512 -512)">
+<rect x="548.0" y="190.0" width="282.0" height="286.0" rx="50.0" transform="rotate(7.0 690 330)" fill="url(#f)" fill-opacity="1.0"/>
+</g>
+</svg>
