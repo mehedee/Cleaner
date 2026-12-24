@@ -21,7 +21,7 @@ struct AutoSheet: View {
             VStack(spacing: 0) {
                 ForEach(CategoryID.allCases.filter { c in safe.contains { $0.category == c } }) { category in
                     HStack(spacing: 13) {
-                        IconTile(symbol: category.symbol)
+                        IconTile(symbol: category.symbol, color: category.color)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(category.title).font(.system(size: 14, weight: .semibold))
                             Text(Format.bytes(safe.filter { $0.category == category }.reduce(0) { $0 + $1.bytes })).foregroundStyle(Look.now.dim).monospacedDigit()
@@ -59,7 +59,7 @@ struct ConfirmSheet: View {
                 LazyVStack(spacing: 0) {
                     ForEach(list) { item in
                         HStack(spacing: 13) {
-                            IconTile(symbol: item.category.symbol, size: 28)
+                            IconTile(symbol: item.category.symbol, color: item.category.color, size: 28)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(item.name).lineLimit(1).truncationMode(.middle)
                                 Text(item.category.title + (item.category.safety == .review ? ", review" : "")).font(.system(size: 12)).foregroundStyle(Look.now.dim)
@@ -99,7 +99,7 @@ struct RunSheet: View {
             VStack(spacing: 0) {
                 ForEach(run.groups) { group in
                     HStack(spacing: 13) {
-                        IconTile(symbol: group.id.symbol, size: 30)
+                        IconTile(symbol: group.id.symbol, color: group.id.color, size: 30)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(group.id.title).font(.system(size: 14, weight: .semibold))
                             Text(group.note).font(.system(size: 13)).foregroundStyle(Look.now.dim).lineLimit(1).truncationMode(.middle)

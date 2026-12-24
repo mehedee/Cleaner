@@ -19,6 +19,10 @@ enum Tab: String, CaseIterable, Identifiable {
         case .overview: "internaldrive"; case .reclaim: "sparkles"; case .map: "square.grid.2x2"; case .apps: "app.badge"; case .memory: "memorychip"; case .settings: "gearshape"
         }
     }
+    var color: Color {
+        let hues = Look.now.hues
+        return switch self { case .overview: hues.blue; case .reclaim: hues.violet; case .map: hues.cyan; case .apps: hues.pink; case .memory: hues.yellow; case .settings: hues.slate }
+    }
 }
 
 /// What the Reclaim page shows.

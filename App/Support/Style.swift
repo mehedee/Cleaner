@@ -77,7 +77,7 @@ extension Safety {
 
 extension Segment {
     var color: Color {
-        switch self { case .safe: Safety.safe.fill; case .review: Safety.review.fill; case .apps: .shade(0); case .projects: .shade(1); case .library: .shade(2); case .personal: .shade(1); case .system: .shade(3) }
+        switch self { case .safe: Safety.safe.fill; case .review: Safety.review.fill; case .apps: Look.now.hues.blue; case .projects: Look.now.hues.violet; case .library: Look.now.hues.cyan; case .personal: Look.now.hues.pink; case .system: Look.now.hues.slate }
     }
 }
 
@@ -87,6 +87,18 @@ extension CategoryID {
         switch self {
         case .appCaches: "macwindow"; case .hidden: "square.3.layers.3d"; case .compiler: "gearshape.2"; case .xcode: "hammer"; case .packages: "shippingbox"; case .offline: "globe"; case .logs: "doc.text"
         case .editors: "curlybraces"; case .simulators: "iphone"; case .nodeModules: "folder"; case .temporary: "clock"; case .trash: "trash"; case .docker: "lock"
+        }
+    }
+    /// Its colour wherever its symbol or size is drawn. Green and orange stay with Safe and Review.
+    var color: Color {
+        let hues = Look.now.hues
+        return switch self {
+        case .appCaches, .xcode, .simulators: hues.blue
+        case .editors, .compiler: hues.violet
+        case .offline, .docker: hues.cyan
+        case .hidden: hues.pink
+        case .packages, .nodeModules: hues.yellow
+        case .logs, .temporary, .trash: hues.slate
         }
     }
     /// The part of Reclaim it is listed under.
@@ -100,14 +112,27 @@ extension CategoryID {
     }
 }
 
-/// The small square behind a symbol.
+/// The small square behind a symbol. With a colour, the symbol sits on a soft tint of it.
 struct IconTile: View {
     let symbol: String
+    var color: Color?
+    @Environment(\.colorSchemeContrast) private var contrast
     var size: CGFloat = 34
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-        Image(systemName: symbol).font(.system(size: size * 0.42, weight: .medium)).foregroundStyle(Look.now.ink).frame(width: size, height: size)
-            .background(Look.now.raised, in: shape).overlay { shape.strokeBorder(Look.now.line, lineWidth: 0.75) }.accessibilityHidden(true)
+        let shape = RoundedRectangle(cornerRadius: size * 0.28, style: .continuous), strong = contrast == .increased
+        Image(systemName: symbol).font(.system(size: size * 0.42, weight: .medium)).foregroundStyle(strong ? Look.now.ink : color ?? Look.now.ink).frame(width: size, height: size)
+            .background(color?.opacity(Look.now.dark ? 0.18 : 0.12) ?? Look.now.raised, in: shape).overlay { shape.strokeBorder(strong ? color ?? Look.now.ink : Look.now.line, lineWidth: strong ? 1.5 : 0.75) }.accessibilityHidden(true)
+    }
+}
+
+/// A size next to the largest one in the same list.
+struct SizeBar: View {
+    let bytes: Int64, top: Int64, color: Color
+    var body: some View {
+        GeometryReader { space in
+            Capsule().fill(.primary.opacity(0.08)).overlay(alignment: .leading) { Capsule().fill(color).frame(width: max(4, space.size.width * CGFloat(bytes) / CGFloat(max(1, top)))) }
+        }
+        .frame(height: 4).accessibilityHidden(true)
     }
 }
 

@@ -59,7 +59,18 @@ Tests use a fake home: a real cache, a look-alike "Cache" folder with no markers
 - Five pages plus Settings: Overview, Reclaim, Disk Map, Apps, Memory.
 - Reclaim joins Clean Up, Large Files and Developer. Activity moves into Overview. Every current action keeps a place.
 - "I need 20 GB" selects safe items first, then review items. It never selects your own files.
-- Green means safe and orange means review, nothing else. Light themes use darker text shades of both.
+- Green means safe and orange means review, and nothing else uses them. Light themes use darker text shades of both.
+- Every category, storage kind and page has one of six other colours, with a separate set for light themes. A name or symbol always stands beside the colour. The Disk Map stays neutral for now.
+
+| Colour | Dark | Light | Clean-up categories | Storage bar | Memory bar |
+|---|---|---|---|---|---|
+| Blue | `6CA8FF` | `1F6FEB` | App caches, Xcode, Simulators | Applications | Apps |
+| Violet | `B18CFF` | `7A4FE0` | Editors, Compiler | Projects | System |
+| Cyan | `4FD0E8` | `0B7F9A` | Offline data, Docker | Library | Cached files |
+| Pink | `FF7EB6` | `C9307C` | Hidden inside apps | Personal files | Compressed |
+| Yellow | `F2D14B` | `8A6D00` | Packages, node_modules | | |
+| Slate | `9AA3B5` | `667085` | Logs, Temporary, Trash | System and other | |
+
 - One symbol per meaning, and real app icons beside app caches.
 
 ## 5. Developer clean-up commands
