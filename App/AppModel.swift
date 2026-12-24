@@ -5,31 +5,35 @@ import SwiftUI
 import os
 
 enum Tab: String, CaseIterable, Identifiable {
-    case overview, clean, files, apps, developer, map, memory, activity, settings
+    case overview, reclaim, map, apps, memory, settings
     /// Settings sits apart, at the bottom of the sidebar.
     static let main: [Tab] = allCases.filter { $0 != .settings }
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .overview: "Overview"; case .clean: "Clean Up"; case .files: "Large Files"; case .apps: "Apps"; case .developer: "Developer"
-        case .map: "Disk Map"; case .memory: "Memory"; case .activity: "Activity"; case .settings: "Settings"
+        case .overview: "Overview"; case .reclaim: "Reclaim"; case .map: "Disk Map"; case .apps: "Apps"; case .memory: "Memory"; case .settings: "Settings"
         }
     }
     var symbol: String {
         switch self {
-        case .overview: "internaldrive"; case .clean: "sparkles"; case .files: "doc"; case .apps: "app.badge"; case .developer: "hammer"
-        case .map: "square.grid.2x2"; case .memory: "memorychip"; case .activity: "clock.arrow.circlepath"; case .settings: "gearshape"
+        case .overview: "internaldrive"; case .reclaim: "sparkles"; case .map: "square.grid.2x2"; case .apps: "app.badge"; case .memory: "memorychip"; case .settings: "gearshape"
         }
     }
 }
 
+/// What the Reclaim page shows.
+enum Reclaim: CaseIterable {
+    case all, apps, hidden, developer, files
+    var title: String { switch self { case .all: "Everything"; case .apps: "App caches"; case .hidden: "Hidden in apps"; case .developer: "Developer"; case .files: "Large files" } }
+}
+
 enum Segment: Int, CaseIterable, Identifiable {
-    case apps, projects, library, personal, system, cleanable
-    static let display: [Segment] = [.cleanable, .apps, .projects, .library, .personal, .system]
+    case apps, projects, library, personal, system, safe, review
+    static let display: [Segment] = [.safe, .review, .apps, .projects, .library, .personal, .system]
     var id: Int { rawValue }
     var title: String {
         switch self {
-        case .cleanable: "Cleanable"; case .apps: "Applications"; case .projects: "Projects"
+        case .safe: "Safe to clean"; case .review: "Review first"; case .apps: "Applications"; case .projects: "Projects"
         case .library: "Library"; case .personal: "Personal files"; case .system: "System and other"
         }
     }
@@ -68,13 +72,15 @@ struct TrashMove: Identifiable {
     }
 }
 
-/// One line on the Activity page. Kept only while the app is open.
+/// One line under Recent activity. Kept only while the app is open.
 struct Activity: Identifiable {
     enum Kind { case cleaned, trashed, restored, quit }
     let id = UUID(), date = Date()
     let kind: Kind, title: String, bytes: Int64
     /// The move this line can undo.
     var move: UUID?
+    /// Why this line can no longer be undone.
+    var note: String?
     /// What was left alone, and why.
     var skipped: [String] = []
 }
@@ -115,13 +121,17 @@ final class StopFlag: Sendable {
     private(set) var tools: [DevItem] = []
     private(set) var activity: [Activity] = []
     private(set) var freed: Int64 = 0
+    /// What changed since a scan on an earlier day.
+    private(set) var growth: Growth?
+    /// Clean-ups that were cut off, for example by a crash.
+    private(set) var leftovers: [Unfinished] = []
+    private(set) var commands: [DevCommand] = []
 
     // What the user picked
     var selection: Set<String> = []
     var fileSelection: Set<String> = []
-    /// Which kind of item Clean Up shows.
-    var cleanLevel: Safety?
-    var autoCategories: Set<CategoryID> = [.appCaches, .xcode, .packages]
+    var reclaim = Reclaim.all
+    var autoCategories = Set(CategoryID.allCases.filter { $0.safety == .safe })
     /// Exactly what the confirmation window shows and cleans. Nothing else that happens to be ticked can slip in.
     private(set) var confirmList: [CleanItem] = []
 
@@ -198,14 +208,14 @@ final class StopFlag: Sendable {
     /// Sizes for the storage bar. They always add up to the space in use.
     var segments: [Segment: Int64] {
         var values = raw
-        var clean: Int64 = 0
+        var safe: Int64 = 0, review: Int64 = 0
         for item in cleanable {
-            clean += item.bytes
+            if item.category.safety == .safe { safe += item.bytes } else { review += item.bytes }
             let index = segment(of: item.path)
             values[index] = max(0, values[index] - item.bytes)
         }
-        var result: [Segment: Int64] = [.cleanable: clean]
-        var known = clean
+        var result: [Segment: Int64] = [.safe: safe, .review: review]
+        var known = safe + review
         for segment in [Segment.apps, .projects, .library, .personal] { result[segment] = values[segment.rawValue]; known += values[segment.rawValue] }
         result[.system] = scanning ? values[Segment.system.rawValue] : max(0, used - known)
         return result
@@ -264,7 +274,8 @@ final class StopFlag: Sendable {
         withAnimation(Motion.move) { self.tab = tab }
         if tab == .apps, !appsLoaded { loadApps() }
     }
-    func present(_ sheet: Sheet) { guard run == nil else { return }; FrameRate.boost(); withAnimation(Motion.sheet) { self.sheet = sheet; toast = nil } }
+    /// A window that is busy moving an app is never replaced.
+    func present(_ sheet: Sheet) { guard run == nil, uninstall?.stage != .working else { return }; FrameRate.boost(); withAnimation(Motion.sheet) { self.sheet = sheet; toast = nil } }
     func dismiss() {
         guard uninstall?.stage != .working else { return }
         FrameRate.boost(); withAnimation(Motion.sheet) { sheet = nil; run = nil }
@@ -277,6 +288,11 @@ final class StopFlag: Sendable {
     func start() {
         guard !started else { return }
         started = true
+        let home = home, remover = Remover(home: home, temp: temp)
+        Task {
+            commands = await Self.background { DevCatalog.commands(home: home) }
+            leftovers = await Self.background { remover.unfinished().map { entry in var entry = entry; entry.bytes = DiskScanner.measure(entry.now); return entry } }
+        }
         if Settings.shared.scanOnOpen { startScan() }
     }
 
@@ -393,7 +409,26 @@ final class StopFlag: Sendable {
             hasScanned = true
             scannedAt = .now
         }
+        remember()
     }
+
+    /// Notes how big each folder is now, and what changed since an earlier day. File names are never written down.
+    private func remember() {
+        guard Settings.shared.keepHistory, let tree else { growth = nil; return }
+        var folders: [String: Int64] = [:]
+        for place in tree.children {
+            guard place.name == "Home" else { folders[place.name] = place.bytes; continue }
+            let inside = place.children.filter(\.isDirectory)
+            for folder in inside { folders["Home/" + folder.name] = folder.bytes }
+            folders["Home/" + Self.small] = max(0, place.bytes - inside.reduce(0) { $0 + $1.bytes })
+        }
+        let record = ScanRecord(date: .now, used: used, fullAccess: fullAccess, folders: folders), history = ScanHistory(home: home), id = scanID
+        Task {
+            let found = await Self.background { history.add(record) }
+            if id == scanID { withAnimation(Motion.move) { growth = found } }
+        }
+    }
+    func clearHistory() { ScanHistory(home: home).clear(); growth = nil }
 
     /// Space in use that no measurement accounts for.
     var unexplained: String { notScanned.isEmpty ? "Not explained by the scan" : "Folders not scanned, and the rest" }
@@ -454,6 +489,15 @@ final class StopFlag: Sendable {
     }
 
     // MARK: Choosing
+
+    /// Ticks the safest items that add up to `bytes`, and nothing else.
+    func pick(goal bytes: Int64) {
+        refreshBusy()
+        let picked = Goal.pick(bytes, from: cleanable.filter { !isBusy($0) })
+        FrameRate.boost()
+        withAnimation(Motion.move) { selection = Set(picked.map(\.id)); reclaim = .all }
+        notify(picked.contains { $0.category.safety == .review } ? "Safe items alone are not enough, so some need your review." : "Safe items cover it.", undo: false)
+    }
 
     func toggle(_ item: CleanItem) {
         guard !isBusy(item), item.category.safety != .locked else { return }
@@ -529,10 +573,14 @@ final class StopFlag: Sendable {
             switch result {
             case .success(let outcome):
                 run?.removed += outcome.bytes
+                if outcome.touched, !outcome.complete { forgetMove(item.path, "Partly emptied from the Trash, so it can’t be put back whole") }
                 if outcome.complete { run?.groups[g].left -= item.bytes; items.removeAll { $0.id == item.id } }
                 else {
                     run?.groups[g].left -= min(outcome.bytes, item.bytes)
-                    if let i = items.firstIndex(where: { $0.id == item.id }) { items[i].bytes = left?.bytes ?? max(0, items[i].bytes - outcome.bytes) }
+                    if let i = items.firstIndex(where: { $0.id == item.id }) {
+                        items[i].bytes = left?.bytes ?? max(0, items[i].bytes - outcome.bytes)
+                        if item.category == .trash, outcome.touched, !item.name.hasSuffix(Self.partly) { items[i] = CleanItem(category: .trash, name: item.name + Self.partly, path: item.path, bytes: items[i].bytes) }
+                    }
                     if !flag.isSet { run?.problems.append("\(item.name): " + (outcome.error?.leftover ?? "some files could not be removed")) }
                 }
                 take(outcome.complete ? item.bytes : left.map { max(0, item.bytes - $0.bytes) } ?? outcome.bytes, from: item.path, left: outcome.complete ? nil : left)
@@ -547,13 +595,53 @@ final class StopFlag: Sendable {
         }
     }
 
+    private static let partly = ", partly removed"
+
+    /// Something in the Trash is gone, or no longer whole, so Undo must not offer it.
+    private func forgetMove(_ path: String, _ note: String) {
+        for move in moves where move.trashed.contains(where: { $0.trashPath == path }) {
+            if let i = activity.firstIndex(where: { $0.move == move.id }) { activity[i].note = note }
+        }
+        moves = moves.compactMap { $0.without(path) }
+    }
+
+    /// Deletes the rest of what an interrupted clean-up left behind.
+    func finishLeftovers() {
+        guard !leftovers.isEmpty, beginChange() else { return }
+        let list = leftovers, remover = Remover(home: home, temp: temp), flag = StopFlag()
+        self.flag = flag
+        Task {
+            defer { endChange() }
+            var gone: Int64 = 0, kept: [Unfinished] = [], why = ""
+            for var entry in list {
+                let item = entry
+                let result = await Self.background { Result { try remover.finish(item, stop: { flag.isSet }) } }
+                let left = await Self.background { DiskScanner.tree(item.now) }
+                switch result {
+                case .success(let outcome):
+                    gone += outcome.bytes
+                    take(outcome.bytes, from: item.now, left: outcome.complete ? nil : left)
+                    if !outcome.complete { entry.bytes = left?.bytes ?? entry.bytes; kept.append(entry); why = outcome.error?.leftover ?? "Cleaner was stopped" }
+                case .failure(let error): why = error.localizedDescription; if (error as? RemovalError) != .changed, (error as? RemovalError) != .missing { kept.append(entry) }
+                }
+            }
+            readVolume()
+            freed += gone
+            withAnimation(Motion.move) {
+                leftovers = kept
+                if gone > 0 { activity.insert(Activity(kind: .cleaned, title: "Interrupted clean-up", bytes: gone, skipped: why.isEmpty ? [] : [why]), at: 0) }
+            }
+            notify(why.isEmpty ? "\(Format.bytes(gone)) removed." : "Not everything could be removed: \(why).", undo: false)
+        }
+    }
+
     /// Keeps the bar and the map in step without rescanning the disk. `left` is what is still there, freshly read,
     /// so the map never shows folders that are already gone.
     private func take(_ bytes: Int64, from path: String, left: DiskNode?) {
         let index = segment(of: path)
         raw[index] = max(0, raw[index] - bytes)
         if left == nil {
-            moves = moves.compactMap { $0.without(path) }
+            forgetMove(path, "Removed from the Trash for good")
             projects.removeAll { $0.path == path || $0.path.hasPrefix(path + "/") }
         }
         guard let place = mapComponents(path) else { return }

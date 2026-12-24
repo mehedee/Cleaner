@@ -28,7 +28,7 @@ struct CleanerApp: App {
                 Button("Auto Clean…") { model.openAutoClean() }.keyboardShortcut("k").disabled(!model.canAutoClean)
                 Button("Undo Last Move to Trash") { model.undoTrash() }.keyboardShortcut("z", modifiers: [.command, .shift]).disabled(model.moves.isEmpty || model.run != nil || model.sheet != nil || model.scanning)
                 Divider()
-                Button("Full Disk Access…") { model.present(.access) }
+                Button("Full Disk Access…") { model.present(.access) }.disabled(model.run != nil || model.sheet != nil)
             }
         }
     }

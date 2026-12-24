@@ -6,7 +6,7 @@ struct SheetTitle: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.system(size: 21, weight: .bold)).accessibilityAddTraits(.isHeader)
-            Text(detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(detail).foregroundStyle(Look.now.dim).fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -21,22 +21,22 @@ struct AutoSheet: View {
             VStack(spacing: 0) {
                 ForEach(CategoryID.allCases.filter { c in safe.contains { $0.category == c } }) { category in
                     HStack(spacing: 13) {
-                        IconTile(symbol: category.symbol, color: category.color)
+                        IconTile(symbol: category.symbol)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(category.title).font(.system(size: 14, weight: .semibold))
-                            Text(Format.bytes(safe.filter { $0.category == category }.reduce(0) { $0 + $1.bytes })).foregroundStyle(.secondary).monospacedDigit()
+                            Text(Format.bytes(safe.filter { $0.category == category }.reduce(0) { $0 + $1.bytes })).foregroundStyle(Look.now.dim).monospacedDigit()
                         }
                         Spacer()
                         Toggle(category.title, isOn: Binding { model.autoCategories.contains(category) } set: { on in
                             withAnimation(Motion.number) { if on { model.autoCategories.insert(category) } else { model.autoCategories.remove(category) } }
-                        }).toggleStyle(.switch).labelsHidden().tint(.mint1)
+                        }).toggleStyle(.switch).labelsHidden().tint(Look.now.focus)
                     }
                     .frame(height: 56)
-                    Divider().opacity(0.5)
+                    Rule()
                 }
             }
             if model.items.contains(where: { $0.category.safety == .safe && model.isBusy($0) }) {
-                Label("Data from apps that are open now is left alone.", systemImage: "info.circle").font(.system(size: 13)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                Label("Data from apps that are open now is left alone.", systemImage: "info.circle").font(.system(size: 13)).foregroundStyle(Look.now.dim).frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack(spacing: 8) {
                 Spacer()
@@ -59,10 +59,10 @@ struct ConfirmSheet: View {
                 LazyVStack(spacing: 0) {
                     ForEach(list) { item in
                         HStack(spacing: 13) {
-                            IconTile(symbol: item.category.symbol, color: item.category.color, size: 28)
+                            IconTile(symbol: item.category.symbol, size: 28)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(item.name).lineLimit(1).truncationMode(.middle)
-                                Text(item.category.title + (item.category.safety == .review ? ", review" : "")).font(.system(size: 12)).foregroundStyle(.secondary)
+                                Text(item.category.title + (item.category.safety == .review ? ", review" : "")).font(.system(size: 12)).foregroundStyle(Look.now.dim)
                             }
                             Spacer()
                             Text(Format.bytes(item.bytes)).monospacedDigit()
@@ -91,34 +91,34 @@ struct RunSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(run.finished ? (run.removed > 0 ? "Removed" : "Nothing was removed") : "Cleaning").font(.system(size: 15, weight: .semibold)).foregroundStyle(.secondary)
+                Text(run.finished ? (run.removed > 0 ? "Removed" : "Nothing was removed") : "Cleaning").font(.system(size: 15, weight: .semibold)).foregroundStyle(Look.now.dim)
                 ByteText(run.removed).font(.system(size: 52, weight: .bold)).tracking(-1.5)
             }
-            GlassBar(parts: run.groups.map { .init(id: CategoryID.allCases.firstIndex(of: $0.id)!, color: $0.id.color, fraction: Double(max(0, $0.left)) / Double(max(1, run.total))) }, radius: 14, inset: 5)
+            GlassBar(parts: run.groups.map { .init(id: CategoryID.allCases.firstIndex(of: $0.id)!, color: $0.id.safety.fill, fraction: Double(max(0, $0.left)) / Double(max(1, run.total))) }, radius: 14, inset: 5)
             .frame(height: 44).accessibilityHidden(true)
             VStack(spacing: 0) {
                 ForEach(run.groups) { group in
                     HStack(spacing: 13) {
-                        IconTile(symbol: group.id.symbol, color: group.id.color, size: 30)
+                        IconTile(symbol: group.id.symbol, size: 30)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(group.id.title).font(.system(size: 14, weight: .semibold))
-                            Text(group.note).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            Text(group.note).font(.system(size: 13)).foregroundStyle(Look.now.dim).lineLimit(1).truncationMode(.middle)
                         }
                         Spacer()
                         switch group.status {
                         case .waiting: Circle().strokeBorder(.primary.opacity(0.2), lineWidth: 2).frame(width: 20, height: 20)
                         case .working: ProgressView().controlSize(.small)
-                        case .done: Image(systemName: group.left > 0 ? "exclamationmark.circle.fill" : "checkmark.circle.fill").font(.system(size: 19)).foregroundStyle(group.left > 0 ? Color.amber : .mint1).transition(.scale.combined(with: .opacity))
+                        case .done: Image(systemName: group.left > 0 ? "exclamationmark.circle.fill" : "checkmark.circle.fill").font(.system(size: 19)).foregroundStyle(.primary).transition(.scale.combined(with: .opacity))
                         }
                     }
                     .frame(height: 50)
                 }
             }
             if run.finished, !run.problems.isEmpty {
-                Text("\(run.problems.count) \(run.problems.count == 1 ? "item was" : "items were") left in place. \(run.problems[0]).").font(.system(size: 13)).foregroundStyle(.secondary).help(run.problems.joined(separator: "\n"))
+                Text("\(run.problems.count) \(run.problems.count == 1 ? "item was" : "items were") left in place. \(run.problems[0]).").font(.system(size: 13)).foregroundStyle(Look.now.dim).help(run.problems.joined(separator: "\n"))
             }
             HStack {
-                if run.finished { HStack(spacing: 4) { if run.stopped { Text("Stopped early.") }; ByteText(model.free); Text("free now.") }.foregroundStyle(.secondary) }
+                if run.finished { HStack(spacing: 4) { if run.stopped { Text("Stopped early.") }; ByteText(model.free); Text("free now.") }.foregroundStyle(Look.now.dim) }
                 Spacer()
                 if run.finished { Button("Done") { model.dismiss(); if model.tab != .map { model.show(.overview) } }.buttonStyle(PillButton(primary: true)).keyboardShortcut(.defaultAction) }
                 else { Button(stopping ? "Stopping" : "Stop") { stopping = true; model.stopCleaning() }.buttonStyle(PillButton()).keyboardShortcut(.cancelAction).disabled(stopping) }
@@ -131,11 +131,11 @@ struct AccessSheet: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         VStack(spacing: 18) {
-            IconTile(symbol: "lock.open.fill", color: .sky, size: 52)
+            IconTile(symbol: "lock.open", size: 52)
             VStack(spacing: 8) {
                 Text(model.fullAccess ? "Full Disk Access is on" : "See your whole disk").font(.system(size: 21, weight: .bold))
                 Text(model.fullAccess ? "Cleaner can measure every folder in your account." : "macOS protects Documents, Downloads, the Trash and app data. Turn on Full Disk Access so Cleaner can measure them. Nothing leaves your Mac.")
-                    .foregroundStyle(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(Look.now.dim).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             }
             if !model.fullAccess {
                 VStack(alignment: .leading, spacing: 9) {

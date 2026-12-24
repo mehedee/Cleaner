@@ -12,6 +12,7 @@ struct RootView: View {
                 .disabled(covered).accessibilityHidden(covered)
             overlay
         }
+        .themed()
         .ignoresSafeArea()
         .onAppear { model.start() }
         .onChange(of: model.tab, initial: true) { model.memory.watch(model.tab == .memory) }
@@ -32,13 +33,12 @@ struct RootView: View {
                 Capsule().fill(.primary.opacity(0.14)).frame(height: 5).overlay {
                     Capsule().fill(Look.now.accent[0]).scaleEffect(x: CGFloat(model.used) / CGFloat(max(1, model.total)), anchor: .leading)
                 }.clipShape(Capsule()).accessibilityHidden(true)
-                HStack(spacing: 3) { ByteText(model.free); Text("free") }.font(.system(size: 12)).foregroundStyle(.secondary)
+                HStack(spacing: 3) { ByteText(model.free); Text("free") }.font(.system(size: 12)).foregroundStyle(Look.now.dim)
             }
             .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 4)
         }
         .padding(10).padding(.top, 44).frame(width: 190).frame(maxHeight: .infinity)
-        .background(Look.now.sidebar, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .glass(RoundedRectangle(cornerRadius: 18, style: .continuous)).padding([.leading, .vertical], 8)
+        .background(Look.now.sidebar, in: RoundedRectangle(cornerRadius: 18, style: .continuous)).overlay { Plate.rim(18) }.padding([.leading, .vertical], 8)
     }
 
     private func item(_ tab: Tab) -> some View {
@@ -49,7 +49,7 @@ struct RootView: View {
                 Text(tab.title).font(.system(size: 14, weight: on ? .semibold : .regular))
                 Spacer(minLength: 0)
             }
-            .foregroundStyle(.primary.opacity(on ? 1 : 0.72)).padding(.horizontal, 10).frame(height: 36)
+            .foregroundStyle(on ? Look.now.ink : Look.now.dim).padding(.horizontal, 10).frame(height: 36)
             .background { if on {
                 Plate.tab().matchedGeometryEffect(id: "pill", in: pill)
             } }
@@ -78,21 +78,14 @@ struct RootView: View {
                 else if model.sheet == .quit { QuitSheet() }
                 else { AccessSheet() }
             }
-            .padding(26).frame(width: 460).background(SheetTint()).glass(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .padding(26).frame(width: 460).glass(RoundedRectangle(cornerRadius: 26, style: .continuous))
             .overlay { Plate.rim(26) }
             .transition(Motion.reduced ? .opacity : .opacity.combined(with: .offset(y: 26)))
         }
     }
 }
 
-/// Keeps text crisp when large numbers sit behind the glass.
-private struct SheetTint: View {
-    var body: some View {
-        RoundedRectangle(cornerRadius: 26, style: .continuous).fill(Look.now.sheet)
-    }
-}
-
-/// Insets the close, minimise and zoom buttons so they sit inside the sidebar.
+/// Lets the desktop show through, and insets the close, minimise and zoom buttons so they sit inside the sidebar.
 private struct WindowSetup: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { Probe() }
     func updateNSView(_ view: NSView, context: Context) {}
@@ -103,6 +96,7 @@ private struct WindowSetup: NSViewRepresentable {
             window.toolbar = NSToolbar(identifier: "main")
             window.toolbarStyle = .unified
             window.titlebarSeparatorStyle = .none
+            window.isOpaque = false; window.backgroundColor = .clear
         }
     }
 }

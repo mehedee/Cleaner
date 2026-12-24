@@ -13,7 +13,30 @@ public struct DevItem: Identifiable, Hashable, Sendable {
     public var id: String { path }
 }
 
+/// A command that lets a tool clean up after itself. Cleaner shows it and never runs it.
+public struct DevCommand: Identifiable, Sendable {
+    public let tool: String, command: String
+    /// What running it costs.
+    public let loses: String
+    public var id: String { command }
+}
+
 public enum DevCatalog {
+    private static let commands: [(proof: String, DevCommand)] = [
+        (".docker", DevCommand(tool: "Docker", command: "docker system prune", loses: "Deletes stopped containers, unused networks, untagged images and the build cache. Volumes stay.")),
+        ("Library/Developer/CoreSimulator/Devices", DevCommand(tool: "Simulators", command: "xcrun simctl delete unavailable", loses: "Deletes simulators your Xcode can no longer run, with the apps and data in them.")),
+        ("/opt/homebrew/bin/brew", DevCommand(tool: "Homebrew", command: "brew cleanup", loses: "Deletes old versions of what you installed. You can no longer switch back to them offline.")),
+        ("/usr/local/bin/brew", DevCommand(tool: "Homebrew", command: "brew cleanup", loses: "Deletes old versions of what you installed. You can no longer switch back to them offline.")),
+        ("go/pkg/mod", DevCommand(tool: "Go", command: "go clean -modcache", loses: "Deletes every downloaded module. The next build downloads them again.")),
+        ("Library/pnpm/store", DevCommand(tool: "pnpm", command: "pnpm store prune", loses: "Deletes packages no project uses. Going back to an old branch may download them again.")),
+        (".local/share/containers", DevCommand(tool: "Podman", command: "podman system prune", loses: "Deletes stopped containers, unused networks and untagged images. Volumes stay.")),
+    ]
+    /// Commands for the tools found on this Mac.
+    public static func commands(home: String) -> [DevCommand] {
+        var seen = Set<String>()
+        return commands.filter { FileManager.default.fileExists(atPath: $0.proof.hasPrefix("/") ? $0.proof : home + "/" + $0.proof) }.map(\.1).filter { seen.insert($0.id).inserted }
+    }
+
     /// Folder names that may hold build output, with the file next to them (or inside them) that proves it.
     static let folders: [String: (DevItem.Kind, String)] = [
         "node_modules": (.modules, "package.json"), ".build": (.swift, "Package.swift"), "target": (.rust, "Cargo.toml"),

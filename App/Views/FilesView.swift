@@ -21,12 +21,15 @@ struct FilesView: View {
         @Bindable var settings = Settings.shared
         let picked = model.files.filter { model.fileSelection.contains($0.id) }, shown = Set(list.map(\.id))
         VStack(spacing: 0) {
-            Header(title: "Large Files") {
+            HStack(spacing: 12) {
+                Text("Your own files. They only ever go to the Trash.").font(.system(size: 13)).foregroundStyle(Look.now.dim).lineLimit(1)
+                Spacer(minLength: 0)
                 Menu { Picker("Minimum size", selection: $settings.largeMinimum.animation(Motion.move)) { ForEach(Settings.sizes, id: \.self) { Text(Self.title($0)).tag($0) } }.pickerStyle(.inline).labelsHidden() }
                     label: { Text(Self.title(settings.largeMinimum)) }
                     .menuStyle(.borderlessButton).fixedSize()
                 Choice(value: $order, options: [(.size, "Largest"), (.age, "Oldest")])
             }
+            .padding(.horizontal, 24).padding(.bottom, 12)
             ScrollView {
                 LazyVStack(spacing: 8) {
                     ForEach(list) { row($0).transition(.opacity.combined(with: .offset(x: -40))) }
@@ -47,9 +50,9 @@ struct FilesView: View {
 
     private var empty: some View {
         VStack(spacing: 12) {
-            Text(model.scanning ? "Looking for large files…" : "No large files found.").foregroundStyle(.secondary)
+            Text(model.scanning ? "Looking for large files…" : "No large files found.").foregroundStyle(Look.now.dim)
             if !model.fullAccess, !model.scanning {
-                Text("Documents, Downloads, Movies and Pictures are not scanned yet.").foregroundStyle(.secondary)
+                Text("Documents, Downloads, Movies and Pictures are not scanned yet.").foregroundStyle(Look.now.dim)
                 Button("Turn on access") { model.present(.access) }.buttonStyle(PillButton())
             }
         }
@@ -57,15 +60,15 @@ struct FilesView: View {
     }
 
     private func row(_ file: LargeFile) -> some View {
-        let kind = kind(file.name), url = URL(fileURLWithPath: file.path), on = model.fileSelection.contains(file.id)
+        let url = URL(fileURLWithPath: file.path), on = model.fileSelection.contains(file.id)
         return HStack(spacing: 13) {
             Button { if model.fileSelection.remove(file.id) == nil { model.fileSelection.insert(file.id) } } label: {
                 HStack(spacing: 13) {
                     CheckMark(state: on ? .on : .off)
-                    IconTile(symbol: kind.0, color: kind.1)
+                    IconTile(symbol: kind(file.name))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(file.name).font(.system(size: 14, weight: .semibold)).lineLimit(1).truncationMode(.middle)
-                        Text("\(folder(file)) · changed \(file.modified.formatted(.relative(presentation: .named)))").font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+                        Text("\(folder(file)) · changed \(file.modified.formatted(.relative(presentation: .named)))").font(.system(size: 13)).foregroundStyle(Look.now.dim).lineLimit(1).truncationMode(.head)
                     }
                     Spacer()
                 }
@@ -76,7 +79,7 @@ struct FilesView: View {
                 Button { preview = url } label: { Image(systemName: "eye") }.help("Quick Look").accessibilityLabel("Quick Look \(file.name)")
                 Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: { Image(systemName: "folder") }.help("Show in Finder").accessibilityLabel("Show \(file.name) in Finder")
             }
-            .buttonStyle(.plain).foregroundStyle(.secondary).opacity(hover == file.id ? 1 : 0.6)
+            .buttonStyle(.plain).foregroundStyle(Look.now.dim).opacity(hover == file.id ? 1 : 0.6)
             Text(Format.bytes(file.bytes)).font(.system(size: 14, weight: .semibold)).monospacedDigit().frame(minWidth: 66, alignment: .trailing)
         }
         .padding(.horizontal, 15).frame(height: 62).card(raised: hover == file.id)
@@ -88,14 +91,14 @@ struct FilesView: View {
         let folder = (file.path as NSString).deletingLastPathComponent
         return folder == model.home ? "Home" : String(folder.dropFirst(model.home.count + 1))
     }
-    private func kind(_ name: String) -> (String, Color) {
+    private func kind(_ name: String) -> String {
         switch (name as NSString).pathExtension.lowercased() {
-        case "mov", "mp4", "mkv", "avi", "m4v", "webm": ("film.fill", .coral)
-        case "iso", "dmg", "img", "qcow2", "vmdk", "vdi", "raw": ("opticaldisc.fill", .sky)
-        case "sql", "db", "sqlite", "dump", "json", "csv", "log", "pack": ("cylinder.split.1x2.fill", .indigo1)
-        case "zip", "gz", "tgz", "tar", "xip", "7z", "rar", "bz2", "xz", "pkg", "zst": ("doc.zipper", .amber)
-        case "wav", "mp3", "aif", "aiff", "flac", "m4a": ("waveform", .mint1)
-        default: ("doc.fill", .slate)
+        case "mov", "mp4", "mkv", "avi", "m4v", "webm": "film"
+        case "iso", "dmg", "img", "qcow2", "vmdk", "vdi", "raw": "opticaldisc"
+        case "sql", "db", "sqlite", "dump", "json", "csv", "log", "pack": "cylinder.split.1x2"
+        case "zip", "gz", "tgz", "tar", "xip", "7z", "rar", "bz2", "xz", "pkg", "zst": "doc.zipper"
+        case "wav", "mp3", "aif", "aiff", "flac", "m4a": "waveform"
+        default: "doc"
         }
     }
 }

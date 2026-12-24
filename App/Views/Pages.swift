@@ -19,16 +19,14 @@ struct Pages: NSViewRepresentable {
             Group {
                 switch tab {
                 case .overview: OverviewView()
-                case .clean: CleanView()
-                case .files: FilesView()
+                case .reclaim: ReclaimView()
                 case .apps: AppsView()
-                case .developer: DeveloperView()
                 case .map: MapView()
                 case .memory: MemoryView()
-                case .activity: ActivityView()
                 case .settings: SettingsView()
                 }
             }
+            .themed()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .allowsHitTesting(model.sheet == nil && model.run == nil)
             // Nothing behind the cleaning window needs to animate.
