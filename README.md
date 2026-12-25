@@ -30,7 +30,7 @@ Open Settings from the sidebar or with Command-comma: five glass themes (Onyx, G
 - Create the Xcode project: `xcodegen generate` (install with `brew install xcodegen`)
 - Test: `cd Packages/CleanerCore && swift test`
 - Build the DMG: `Tools/package.sh` (needs Xcode, XcodeGen and a Developer ID certificate; set `NOTARY_PROFILE` to notarize)
-- Release: raise both versions in `project.yml`, write `docs/release-notes/<version>.md`, run `Tools/package.sh` with `NOTARY_PROFILE`, then attach the DMG and `build/update/appcast.xml` to the GitHub release `v<version>`. Never edit `appcast.xml`: it is signed. The signing key is in the login Keychain as `com.mehedee.cleaner`; keep a backup, because without it every copy needs one more install by hand.
+- Release: raise both versions in `project.yml`, write `docs/release-notes/<version>.md`, run `Tools/package.sh` with `NOTARY_PROFILE`, then attach the DMG and `build/update/appcast.xml` to the GitHub release `v<version>`. Once it is published, run `Tools/update-homebrew.sh`; the website finds the new DMG by itself. Never edit `appcast.xml`: it is signed. The signing key is in the login Keychain as `com.mehedee.cleaner`; keep a backup, because without it every copy needs one more install by hand.
 - Read-only scan from the command line: `swift run -c release scancheck ~ --list` (add `--apps` to see what the uninstaller would match)
 - Test tour against a throwaway folder: build with `SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEMO`, then set `CLEANER_HOME` and `CLEANER_SHOTS`. Give it its own `PRODUCT_BUNDLE_IDENTIFIER`, because the tour changes settings, and set `ENABLE_HARDENED_RUNTIME=NO`, because a build without a certificate cannot load Sparkle otherwise. Updates are off in this build.
 
